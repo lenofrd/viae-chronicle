@@ -163,6 +163,8 @@ class GridSpace:
       ``MASKED`` 与 ``OUT_OF_BOUNDS``。
     - ``valid_cells=None`` 表示未定义 Mask：一切界内像元按 ``VALID``
       对待（与「全网格有效」语义不同，是否定义 Mask 由调用方保证口径）。
+    - Mask 以位图存储（每像元 1 bit；668×666 网格的 349,046 有效像元约
+      56 KB，不落 tuple 集合），对外接口不变（老板 2026-11-26 裁决）。
     - 邻域 / 窗口只表达**空间邻近**，不代表可通行；结果按 (row, col)
       行主序排序，确定性可复现。
     """
@@ -178,10 +180,14 @@ class GridSpace:
         self, spec: GridSpec, valid_cells: Iterable[tuple[int, int]] | None = None
     ) -> None:
         self._spec = spec
-        self._mask: frozenset[tuple[int, int]] | None = None
+        # 位图存储（老板 2026-11-26 裁决：mask 需紧凑表示，349,046 像元不落
+        # tuple 集合）：bit index = row * width + col，内存约 width*height/8 字节。
+        self._mask: bytearray | None = None
         if valid_cells is None:
             return
-        cells: set[tuple[int, int]] = set()
+        width = spec.width
+        mask = bytearray((spec.height * width + 7) // 8)
+        out_of_bounds: list[tuple[int, int]] = []
         for item in valid_cells:
             try:
                 row, col = item  # type: ignore[misc]
@@ -196,19 +202,19 @@ class GridSpace:
                 raise ValueError(
                     f"valid_cells 的元素必须是 (row, col) 整数二元组，实际为 {(row, col)!r}"
                 )
-            cells.add((row, col))
-        out_of_bounds = sorted(
-            (row, col)
-            for row, col in cells
-            if not (0 <= row < spec.height and 0 <= col < spec.width)
-        )
+            if not (0 <= row < spec.height and 0 <= col < width):
+                out_of_bounds.append((row, col))
+                continue
+            index = row * width + col
+            mask[index >> 3] |= 1 << (index & 7)
         if out_of_bounds:
+            out_of_bounds.sort()
             raise ValueError(
                 f"valid_cells 含越界像元（网格 {spec.grid_id} 为 "
                 f"{spec.height} 行 × {spec.width} 列）：{out_of_bounds[:5]}"
                 + ("…" if len(out_of_bounds) > 5 else "")
             )
-        self._mask = frozenset(cells)
+        self._mask = mask
 
     @property
     def spec(self) -> GridSpec:
@@ -267,8 +273,10 @@ class GridSpace:
         """像元有效性三态判定（越界 / Mask 外 / 有效）。"""
         if not (0 <= row < self._spec.height and 0 <= col < self._spec.width):
             return CellValidity.OUT_OF_BOUNDS
-        if self._mask is not None and (row, col) not in self._mask:
-            return CellValidity.MASKED
+        if self._mask is not None:
+            index = row * self._spec.width + col
+            if not (self._mask[index >> 3] >> (index & 7)) & 1:
+                return CellValidity.MASKED
         return CellValidity.VALID
 
     def is_valid(self, cell: CellRef) -> bool:

@@ -124,3 +124,16 @@ lod:
 ## 10. 与地理数据分辨率的区别
 
 **栅格数据分辨率不是 Simulation LOD。** 30 m、250 m、900 m 表示外部数据源的空间采样/像元尺度；fine、normal、coarse 表示模拟主体采用的计算细节档位。二者不存在默认一一对应关系：30 m 数据不意味着主体必须以 fine 档运行，coarse 档也不意味着把多个源数据像元无声明地重采样成一个值。GridSpace 契约见 [空间骨架 04-grid-space](../spatial-skeleton/04-grid-space.md)，上位决策见 ADR 011。
+
+## 11. 落地注记（2026-11-26，E2）
+
+E2 最小实现已按 §7 范围落地；§7 三项 deferred（AdaptivePolicy、兴趣/空间影响多焦点聚合、LOD 与调度频率联动）仍未实现。
+
+- **内核**：`src/vale/core/lod.py`（`DetailTier`、`SubjectRef`、`LodContext`、`LodTransition`、`LodPolicy`、`UniformPolicy`、`ManualPolicy`、`LodManager`、`LodModule`、`LodProjection`）；`core/world.py` 新增 `PHASE_LOD = 0`，先于 `PHASE_NATURAL`（每 tick 调度循环起点求值）。
+- **事件**：`lod_tier_changed`，payload 含 `subject`（`domain:subject_id`）、`domain`、`subject_id`、`old_tier`、`new_tier`、`cause="policy"`。首次求值只建基线不发事件；此后仅实际变化按主体全序每 tick 至多发一次。
+- **回放**：档位表不进 `WorldState`（只允许 environment/human/wildlife 三容器）；`LodManager.snapshot()` 提供当轮档位表快照（`policy` + 按主体全序的 `tiers`）；`LodProjection` 写 `ReplayEngine.lod_tiers`，`ReplayResult.lod_tiers` 带出（键 `domain:subject_id`，值档位字符串）。观察层 `render.py` 有 `lod_tier_changed` 分支，缺字段降级不崩。
+- **配置**：`world.yaml` 可选 `lod` 节，schema 在 `src/vale/config/schema/lod.py`（`policy: uniform|manual`、`default_tier`、`assignments: [{subjects, tier}]`；未知 policy、非法档位、非 `domain:subject_id`、uniform 带 assignments、重复指派一律加载即报错）。缺省不注册 `LodModule`，既有 profile 事件流与两年基线零变化。
+- **组装**：`world/assembly.build_world` 检测到 `lod` 节时追加 `LodModule`，profile 清单不感知；`world.lod` 仅在注册了 LodModule 的世界存在，域侧须自行判空。
+- **测试**：`tests/test_e2_lod_contract.py`（22 项）+ 架构闸 `tests/test_p8_architecture_gates.py::test_gate_14_lod_kernel_does_not_touch_domain_state`。
+- **未接入（deferred）**：环境/动物域尚未声明各档行为、未注册主体、未做档位转换守恒对账——属 E3/E4 域接入范畴，内核只提供 `LodTransition` 与 `tier_of`。
+

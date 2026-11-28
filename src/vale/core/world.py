@@ -12,6 +12,8 @@ from .event_log import EventLog
 from .state import WorldState
 
 # 调度阶段（P7）：同一 tick 内的因果关系按阶段推进，模块不得跨阶段隐式插队。
+# E2：LOD 档位在每 tick 调度循环起点求值，先于所有领域演化，故取逻辑 phase 0。
+PHASE_LOD = 0          # 细节档位求值（内核，域中立）
 PHASE_NATURAL = 1      # 基础自然条件演化（气候、天气）
 PHASE_ECOLOGY = 2      # 环境生态演化（资源再生、田块生态）
 PHASE_WILDLIFE = 3     # 动物演化（鱼/猎物存量）

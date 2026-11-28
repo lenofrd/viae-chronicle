@@ -12,6 +12,7 @@ from __future__ import annotations
 import random
 
 from vale.core.event_log import EventLog
+from vale.core.lod import DetailTier, LodManager, LodModule, ManualPolicy, SubjectRef, UniformPolicy
 from vale.core.scheduler import resolve_order
 from vale.core.world import Module, World
 from vale.domains.environment.climate import ClimateModule
@@ -68,6 +69,24 @@ def viz_modules(seed: int) -> list[Module]:
     ]
 
 
+def lod_module(config) -> Module | None:
+    """按配置构造 LOD 内核模块（E2）；无 ``lod`` 节返回 None（既有行为零变化）。"""
+    lod = getattr(getattr(config, "world", None), "lod", None)
+    if lod is None:
+        return None
+    default_tier = DetailTier(lod.default_tier.value)
+    if lod.policy == "manual":
+        assignments = {
+            SubjectRef.parse(subject): DetailTier(assignment.tier.value)
+            for assignment in lod.assignments
+            for subject in assignment.subjects
+        }
+        policy = ManualPolicy(assignments=assignments, default_tier=default_tier)
+    else:
+        policy = UniformPolicy(default_tier=default_tier)
+    return LodModule(LodManager(policy))
+
+
 def build_world(config, event_log: EventLog, *, modules: list[Module]) -> World:
     """组装 World：建容器、注册模块，并在返回前校验调度声明。"""
     world = World(
@@ -78,6 +97,18 @@ def build_world(config, event_log: EventLog, *, modules: list[Module]) -> World:
     )
     for module in modules:
         world.register(module)
+    # E2：LOD 是内核能力，按配置存在与否装配，profile 清单不感知。
+    extra = lod_module(config)
+    if extra is not None:
+        world.register(extra)
+    # P3：Environment Seed 静态场接线（延迟加载壳；GDAL 依赖仅在首次查询时进入，
+    # 无 environment_seed 节的世界不创建）。领域经 EnvironmentQuery 只读访问。
+    world_cfg = getattr(config, "world", None)
+    seed = getattr(world_cfg, "environment_seed", None) if world_cfg is not None else None
+    if seed is not None:
+        from vale.world.seed_loader import LazyEnvironmentSeed
+
+        world.environment_seed_source = LazyEnvironmentSeed(config.world.world_id, seed)
     # World 默认严格：此处显式校验缺依赖/重名/依赖环/缺 phase，不等首个 tick。
     resolve_order(world.modules)
     return world

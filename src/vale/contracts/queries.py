@@ -11,6 +11,7 @@ from typing import Any, Mapping, Optional
 
 from vale.config.schema.natural_params import Season, WeatherType
 from vale.config.schema.spatial_units import SpatialNode
+from vale.core.grid_space import CellValidity
 from vale.core.snapshots import ClimateSnapshot
 from vale.core.world import World
 
@@ -98,6 +99,80 @@ class EnvironmentQuery:
         return float(world.state.environment.fertility_factor.get(
             node_id, DEFAULT_FIELD_FERTILITY
         ))
+
+    # --- P3：Environment Seed 静态场（只读；world 旁挂视图，不进 WorldState） ---
+    # 坐标口径：Albers 等积投影地图坐标（米）。本地过程网格（64×40 合成拓扑）
+    # 与 Albers 网格的映射按老板 2026-11-27 裁决本轮不做，勿把本地 x/y 直接传入。
+    # 缺资产、Mask 外、无值（NoData）一律返回 None，不退回 0（NoData ≠ 0）。
+
+    _SEED_LAYERS = {
+        "elevation": "dem",
+        "slope": "slope",
+        "aspect": "aspect",
+        "land_cover": "worldcover",
+    }
+    _TPI_ASSETS = {300: "tpi_300m", 1000: "tpi_1000m", 3000: "tpi_3000m"}
+
+    @staticmethod
+    def environment_seed(world: World):
+        """旁挂的只读 Seed 视图；无 ``environment_seed`` 配置时返回 None。
+
+        首次调用触发延迟加载（失败关闭，抛 ``SeedLoadError``）；同一 world 内复用。
+        """
+        source = getattr(world, "environment_seed_source", None)
+        if source is not None:
+            return source.get()
+        return getattr(world, "environment_seed", None)
+
+    @staticmethod
+    def _seed_value(world: World, x: float, y: float, asset_id: str) -> Optional[float]:
+        view = EnvironmentQuery.environment_seed(world)
+        if view is None:
+            return None
+        cell = view.grid.locate(x, y)
+        if cell is None:
+            return None
+        if view.grid.validity(cell.row, cell.col) is not CellValidity.VALID:
+            return None
+        layer = view.rasters.get(asset_id)
+        if layer is None or layer.is_nodata(cell.row, cell.col):
+            return None
+        return float(layer.value(cell.row, cell.col))
+
+    @staticmethod
+    def in_sim_extent(world: World, x: float, y: float) -> bool:
+        """坐标是否落在 ``sim_extent_mask`` 的模拟范围内（网格外/Mask 外均 False）。"""
+        view = EnvironmentQuery.environment_seed(world)
+        if view is None:
+            return False
+        cell = view.grid.locate(x, y)
+        return cell is not None and view.grid.validity(cell.row, cell.col) is CellValidity.VALID
+
+    @staticmethod
+    def elevation_at(world: World, x: float, y: float) -> Optional[float]:
+        return EnvironmentQuery._seed_value(world, x, y, "dem")
+
+    @staticmethod
+    def slope_at(world: World, x: float, y: float) -> Optional[float]:
+        return EnvironmentQuery._seed_value(world, x, y, "slope")
+
+    @staticmethod
+    def aspect_at(world: World, x: float, y: float) -> Optional[float]:
+        return EnvironmentQuery._seed_value(world, x, y, "aspect")
+
+    @staticmethod
+    def land_cover_at(world: World, x: float, y: float) -> Optional[float]:
+        """ESA WorldCover 类别码（不解释为生物量/年龄结构；ADR 011 §2.4）。"""
+        return EnvironmentQuery._seed_value(world, x, y, "worldcover")
+
+    @staticmethod
+    def tpi_at(world: World, x: float, y: float, scale_m: int = 300) -> Optional[float]:
+        asset = EnvironmentQuery._TPI_ASSETS.get(scale_m)
+        if asset is None:
+            raise ValueError(
+                f"tpi_at 只支持 300/1000/3000 m 三种尺度，实际为 {scale_m!r}"
+            )
+        return EnvironmentQuery._seed_value(world, x, y, asset)
 
 
 class SpatialQuery:

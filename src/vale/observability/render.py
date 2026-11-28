@@ -176,6 +176,22 @@ def _render_water_level(payload: dict) -> tuple[str, bool]:
     return f"水位{trend}：{float(before) * 100:.1f}% → {float(after) * 100:.1f}%", False
 
 
+_LOD_TIER_NAMES = {"fine": "精细", "normal": "常规", "coarse": "粗略"}
+
+
+def _render_lod_tier_changed(payload: dict) -> tuple[str, bool]:
+    subject = payload.get("subject")
+    old = payload.get("old_tier")
+    new = payload.get("new_tier")
+    if not subject or not old or not new:
+        return "细节档位变化（数据缺失）", True
+    return (
+        f"[{subject}] 细节档位 {_LOD_TIER_NAMES.get(str(old), old)}"
+        f" → {_LOD_TIER_NAMES.get(str(new), new)}",
+        False,
+    )
+
+
 _GEAR_NAMES = {"abundant": "充足", "low": "偏少", "scarce": "缺水", "dry": "断水"}
 
 
@@ -852,6 +868,9 @@ def render_event(evt: dict, names: Optional[dict[str, str]] = None) -> RenderRes
         elif event_type == "water_level_changed":
             text, degraded = _render_water_level(payload)
             reason = "missing_water_field" if degraded else None
+        elif event_type == "lod_tier_changed":
+            text, degraded = _render_lod_tier_changed(payload)
+            reason = "missing_lod_field" if degraded else None
         elif event_type == "irrigation_gear_changed":
             text, degraded = _render_irrigation_gear(payload)
             reason = "missing_water_field" if degraded else None

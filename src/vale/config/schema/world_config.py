@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from vale.config.schema.ecology_seed import EcologySeedConfig
 from vale.config.schema.environment_seed import EnvironmentSeedConfig
+from vale.config.schema.lod import LodConfig
 
 
 class WorldStatus(str, Enum):
@@ -29,3 +30,5 @@ class WorldConfig(BaseModel):
     # 与 environment_seed 共用缓存根、包目录隔离；只冻结契约与静态校验，
     # E3/E4/E5 运行时消费暂缓。
     ecology_seed: EcologySeedConfig | None = None
+    # E2（2026-11-26 裁决）：可选的 LOD 档位配置。缺省 = 不注册内核 LOD 模块。
+    lod: LodConfig | None = None

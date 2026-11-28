@@ -144,3 +144,65 @@ P0（数据契约与世界身份冻结）已落地，范围与偏差如下：
   在报告中显式说明；② Xigu 侧正式 GitHub Release 标签尚未发布，
   `source.release` 暂为 null（发布后回填）；③ GridSpace/Loader/导入
   本身属 P1/P2，本节不声明完成（见 §6）。
+
+## 8. 落地注记（2026-11-26，P2）
+
+P2（Environment Seed Loader）已落地：真实数据包加载验收通过，范围与偏差如下。
+
+- **实现位置**：`src/vale/world/seed_loader.py`（世界装配/数据集成边界，
+  不进领域内部），复用 `world.seed_contract.validate_seed_package` 做静态
+  契约校验，再按同一冻结契约复核**实际数据载荷**；输出只读
+  `EnvironmentSeedView`（`grid` 为 mask 感知的 `GridSpace`、`rasters`
+  只读数组视图、`vectors` 只读要素视图）。不写 `WorldState`、不导入领域。
+- **拒绝口径（失败关闭）**：`SeedLoadError.code` 稳定——静态契约
+  `seed_contract`、世界身份 `world_binding`、driver/波段数/dtype/尺寸/
+  仿射/NoData/CRS（语义等值 + WKT 冻结参数片段）、掩膜有效像元数
+  `mask_pixel_count`、流域面积/占比、矢量几何类型/要素数/外包范围。
+  数值栅格保留源值（NoData 原样返回并提供 `nodata_count`），不填充、
+  不重解释；掩膜资产的 `0` 按资产契约视为有效类值而非缺失。
+- **真实包验收数字**（`VALE_SEED_CACHE=F:\viae_sim\Xigu-Ecology-Data\processed`，
+  脚本 `.check/accept_p2_seed_loader.py`，无随机）：9 栅格 + 1 矢量；
+  `sim_extent_mask` 有效像元 349,046（= 契约 `scope.pixel_count`）；
+  watershed 9,503 像元 = 8.5527 km²（契约 8.55，占模拟范围 2.72%）；
+  rivers 25 条 LineString、外包 `(-405503.04, 313286.41, -375867.97, 343550.68)`；
+  DEM 视图与源文件逐像元一致。`watershed` 未被当作全域 Mask。
+- **依赖偏差（老板 2026-11-26 裁决的落地调整）**：裁决为「新增 rasterio +
+  fiona」。fiona 无 Python 3.14 预编译轮子（仅 sdist，需本机 GDAL 工具链），
+  矢量侧改用 **pyogrio 0.13**（同为 GDAL/OGR 绑定，cp311-abi3 轮子，
+  能力等价）；栅格侧 rasterio 1.5。`pyproject.toml` 已增
+  `numpy / rasterio / pyogrio`。
+- **本轮范围（老板裁决②）**：只加载已冻结 10 资产；SoilGrids 250 m 与
+  CHELSA 900 m 未冻结、未接入，在视图 `unsupported_assets` 与 `notes`
+  中显式报告，不静默丢弃。多分辨率 GridSpec 留待这两个数据集进入冻结
+  清单时再按独立网格加载。
+- **未接线（P3）**：Loader 尚未在 `build_world` 中调用——Environment 将其
+  解释为自身状态属 P3；测试与入口不依赖真实数据包。
+- **测试**：`tests/test_p2_seed_loader.py`（12 项，fixture 驱动：可重复
+  加载、NoData 不当零、mask 决定范围、哈希/CRS/NoData/要素数/身份绑定
+  失败关闭、未接入资产显式报告）。
+
+## 9. 落地注记（2026-11-27，P3 首轮：静态场闭环）
+
+三项口径按老板 2026-11-27 裁决执行：
+
+| # | 事项 | 结论 |
+|---|---|---|
+| 1 | P3 首轮范围 | **静态场闭环**：Loader 接线 + 只读栅格场查询 + 环境查询契约；零 `WorldState` 变更、无每像元实体、不做动态演化 |
+| 2 | 静态数据归属 | **world 旁挂只读视图**（不进 `WorldState`，可序列化/回放不受影响），Environment 经查询契约读取 |
+| 3 | SpatialNode ↔ Cell | **本轮不映射**：本地 64×40 过程网格是合成拓扑，与 Albers 网格无既定几何映射；保持「映射必须显式」，`GridBinding` 仅保留 API |
+
+- **接线**：`world/assembly.build_world` 在有 `environment_seed` 节时创建
+  `LazyEnvironmentSeed`（`world.environment_seed_source`），**不在装配期读文件**；
+  首次查询才加载（失败关闭 `SeedLoadError`），同一 world 复用视图。GDAL 依赖
+  仅在首次查询时进入，无 seed 配置的世界不受影响。
+- **查询契约**（`contracts/queries.EnvironmentQuery`，只读、不写状态）：
+  `environment_seed(world)`、`in_sim_extent(x, y)`、`elevation_at`、
+  `slope_at`、`aspect_at`、`land_cover_at`、`tpi_at(x, y, scale_m=300|1000|3000)`。
+  坐标口径 = **Albers 地图坐标（米）**，不是本地过程网格坐标；缺资产 / Mask 外 /
+  NoData 一律返回 `None`，不退回 0。`land_cover_at` 只返回 ESA 类别码，
+  不解释为生物量或年龄结构。
+- **仍未做（后续）**：动态演化（地形派生风险、植被/水文/土壤动态）、节点↔Cell
+  显式映射、SoilGrids/CHELSA 接入、Loader 视图向域状态的具体转换口径。
+- **测试**：`tests/test_p3_seed_field.py`（8 项：懒加载不读文件、Albers 坐标
+  取值、NoData/Mask 外/网格外返回 None、真实零值保持 0、extent 判定、无配置
+  返回 None、TPI 尺度校验、加载失败在查询期失败关闭）。

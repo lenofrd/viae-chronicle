@@ -12,6 +12,7 @@ household_id 重放），调用方无需感知投影拆分。
 """
 from __future__ import annotations
 
+from vale.core.lod import LodProjection
 from vale.core.replay import ReplayEngine, ReplayResult
 from vale.domains.environment.projection import EnvironmentProjection
 from vale.domains.society.projection import SocietyProjection
@@ -21,6 +22,12 @@ from vale.domains.wildlife.projection import WildlifeProjection
 def rebuild_state(events: list[dict], config) -> ReplayResult:
     """只读重放事件流为家庭状态（旧库 → 单人家庭；新库 → 按 household_id）。"""
     engine = ReplayEngine(config, start_tick=config.world.start_tick)
-    for projection in (EnvironmentProjection(), WildlifeProjection(), SocietyProjection()):
+    for projection in (
+        EnvironmentProjection(),
+        WildlifeProjection(),
+        SocietyProjection(),
+        # E2：LOD 档位表旁挂到 ReplayResult.lod_tiers（不进 WorldState）。
+        LodProjection(),
+    ):
         engine.register(projection)
     return engine.replay(events)

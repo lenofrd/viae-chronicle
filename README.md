@@ -20,7 +20,8 @@
 ```text
 src/vale/              模拟核心
   core/                基础设施：事件库、WorldState 组合根、调度器、日历、资源池账本、
-                       跨领域只读快照（snapshots）；领域状态模型在各领域内
+                       跨领域只读快照（snapshots）、规则网格空间（grid_space）、
+                       模拟细节档位（lod，ADR 010）；领域状态模型在各领域内
   contracts/           跨领域契约（只读查询 queries；写入契约 resources / impacts 只路由，
                        结算在领域所有者模块）
   config/schema/       配置模型与校验（Pydantic；世界 YAML 数据仍在仓库根 config/）
@@ -42,7 +43,9 @@ src/vale/              模拟核心
                        production 生产口径、spatial 距离索引、demographics 人口基础）
   world/               世界协调：assembly 统一组装入口（模块清单/profile 唯一来源）、
                        replay 注册三领域投影并暴露 rebuild_state、xigu 世界生成组合门面
-                       与 nature/settlement 分段
+                       与 nature/settlement 分段、seed_contract 外部 Seed 静态契约校验、
+                       seed_loader Environment Seed 只读加载（ADR 011 P2，GDAL 依赖仅在
+                       此边界）
   world/scenarios/xigu/ 溪古镇场景独有逻辑（xigu_events 季节性灾害/村落事件），不进通用领域
   observability/       只读观察层（事件查询、文本渲染、导出、CLI viewer）
   cli.py               命令行入口（events list / timeline / run 等）

@@ -23,6 +23,8 @@ from vale.core.state import WorldState
 class ReplayResult:
     state: WorldState
     ignored_events: dict[str, int] = field(default_factory=dict)
+    # E2：LOD 档位表旁挂（WorldState 只允许三个领域容器，档位不进状态树）。
+    lod_tiers: dict[str, str] = field(default_factory=dict)
 
 
 class ProjectionBase:
@@ -69,6 +71,8 @@ class ReplayEngine:
         self.node_ids = {n.id for n in config.spatial.nodes}
         self.default_home = config.agents.agents[0].home_node if config.agents.agents else "well"
         self._projections: list[ProjectionBase] = []
+        # E2：LOD 档位表（键 "domain:subject_id"，值档位字符串），由 LodProjection 写入。
+        self.lod_tiers: dict[str, str] = {}
 
     def register(self, projection: ProjectionBase) -> ProjectionBase:
         projection.bind(self)
@@ -88,7 +92,11 @@ class ReplayEngine:
             projection.finalize(self.state, last_tick, has_events=has_events)
         for projection in self._projections:
             projection.validate(self.state)
-        return ReplayResult(state=self.state, ignored_events=self.ignored)
+        return ReplayResult(
+            state=self.state,
+            ignored_events=self.ignored,
+            lod_tiers=dict(self.lod_tiers),
+        )
 
     def _dispatch(self, event_type: str, payload: dict, tick: int) -> bool:
         for projection in self._projections:

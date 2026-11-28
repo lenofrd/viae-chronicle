@@ -225,3 +225,18 @@ def test_gate_13_core_kernel_is_domain_neutral() -> None:
             if token in text:
                 offenders.append(f"{path.relative_to(ROOT)}: 含 {token!r}（环境变量语义）")
     assert offenders == [], "内核域中立被破坏：\n" + "\n".join(offenders)
+
+
+# ---------------------------------------------------------------------------
+# 四、E2 增补门禁（14）：LOD 内核只维护档位表
+# ---------------------------------------------------------------------------
+
+
+def test_gate_14_lod_kernel_does_not_touch_domain_state() -> None:
+    """14. LOD 内核不得写领域状态树、不得依赖配置/领域层（档位表旁挂 ReplayEngine）。"""
+    path = SRC / "vale" / "core" / "lod.py"
+    text = path.read_text(encoding="utf-8")
+    for token in ("state.environment", "state.human", "state.wildlife", "state.pools"):
+        assert token not in text, f"LOD 内核触碰领域状态：{token}"
+    for token in ("vale.config", "vale.domains", "finalize("):
+        assert token not in text, f"LOD 内核越界依赖：{token}"
