@@ -45,7 +45,7 @@ src/vale/              模拟核心
                        replay 注册三领域投影并暴露 rebuild_state、xigu 世界生成组合门面
                        与 nature/settlement 分段、seed_contract 外部 Seed 静态契约校验、
                        seed_loader Environment Seed 只读加载（ADR 011 P2，GDAL 依赖仅在
-                       此边界）
+                       此边界）、seed_mapping 节点↔Cell 显式登记（P3）
   world/scenarios/xigu/ 溪古镇场景独有逻辑（xigu_events 季节性灾害/村落事件），不进通用领域
   observability/       只读观察层（事件查询、文本渲染、导出、CLI viewer）
   cli.py               命令行入口（events list / timeline / run 等）

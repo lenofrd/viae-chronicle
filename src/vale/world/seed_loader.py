@@ -346,6 +346,20 @@ class LazyEnvironmentSeed:
         return self._view
 
 
+def grid_spec_from_seed(seed: EnvironmentSeedConfig) -> GridSpec:
+    """从冻结契约生成网格规格（读数据前即可用；Loader 与节点映射共用）。"""
+    return GridSpec(
+        grid_id=f"{seed.seed_id}:{seed.grid.resolution_m:g}m",
+        crs=seed.grid.crs,
+        transform=tuple(seed.grid.transform),
+        width=seed.grid.width,
+        height=seed.grid.height,
+        pixel_size=seed.grid.resolution_m,
+        nodata=seed.grid.nodata,
+        version=seed.seed_id,
+    )
+
+
 def load_environment_seed(
     world_id: str,
     seed: EnvironmentSeedConfig,
@@ -369,16 +383,7 @@ def load_environment_seed(
 
     package_dir = root / seed.location.package_dir
     manifest_dir = (package_dir / seed.manifest_file).parent
-    grid_spec = GridSpec(
-        grid_id=f"{seed.seed_id}:{seed.grid.resolution_m:g}m",
-        crs=seed.grid.crs,
-        transform=tuple(seed.grid.transform),
-        width=seed.grid.width,
-        height=seed.grid.height,
-        pixel_size=seed.grid.resolution_m,
-        nodata=seed.grid.nodata,
-        version=seed.seed_id,
-    )
+    grid_spec = grid_spec_from_seed(seed)
 
     rasters: dict[str, RasterLayer] = {}
     vectors: dict[str, VectorLayer] = {}

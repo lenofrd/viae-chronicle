@@ -6,6 +6,7 @@ from enum import Enum
 from pydantic import BaseModel, Field
 
 from vale.config.schema.ecology_seed import EcologySeedConfig
+from vale.config.schema.environment_mapping import EnvironmentMappingConfig
 from vale.config.schema.environment_seed import EnvironmentSeedConfig
 from vale.config.schema.lod import LodConfig
 
@@ -32,3 +33,6 @@ class WorldConfig(BaseModel):
     ecology_seed: EcologySeedConfig | None = None
     # E2（2026-11-26 裁决）：可选的 LOD 档位配置。缺省 = 不注册内核 LOD 模块。
     lod: LodConfig | None = None
+    # P3（2026-11-28 裁决）：可选的节点↔Cell 显式登记（Albers 米坐标）。
+    # 缺省 = 不登记映射；映射必须显式，不用换算公式猜测本地过程网格。
+    environment_mapping: EnvironmentMappingConfig | None = None

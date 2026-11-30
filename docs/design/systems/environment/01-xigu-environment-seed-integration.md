@@ -203,6 +203,32 @@ P2（Environment Seed Loader）已落地：真实数据包加载验收通过，�
   不解释为生物量或年龄结构。
 - **仍未做（后续）**：动态演化（地形派生风险、植被/水文/土壤动态）、节点↔Cell
   显式映射、SoilGrids/CHELSA 接入、Loader 视图向域状态的具体转换口径。
-- **测试**：`tests/test_p3_seed_field.py`（8 项：懒加载不读文件、Albers 坐标
+- **测试**：`tests/test_p3_seed_field.py`（7 项：懒加载不读文件、Albers 坐标
   取值、NoData/Mask 外/网格外返回 None、真实零值保持 0、extent 判定、无配置
   返回 None、TPI 尺度校验、加载失败在查询期失败关闭）。
+
+## 10. 落地注记（2026-11-28，P3 第二轮：节点↔Cell 显式登记）
+
+老板 2026-11-28 裁决：P3 后续方向选「节点↔Cell 显式映射」，其余按建议
+（风险派生先只读诊断、E3 只并行骨架、动态初始状态单独立项、G1 作为风险
+派生前置）。
+
+- **口径**：登记式绑定，不用换算公式。本地 64×40 过程网格是合成拓扑，
+  与 Albers 668×666 网格无可推导几何关系，坐标必须显式给出。
+- **配置**：`world.yaml` 可选 `environment_mapping.nodes: [{node, x, y}]`，
+  坐标为 Albers 米。Schema：`src/vale/config/schema/environment_mapping.py`
+  （未知键、同节点重复登记、非有限数加载即报错）。
+- **装配**：`src/vale/world/seed_mapping.py` 在 `build_world` 中执行，
+  校验「节点已登记于 spatial-units」与「坐标在网格界内」，任一不符抛
+  `ValueError`；结果挂 `world.grid_binding`（`GridBinding`，单像元/节点），
+  不写 `WorldState`、不产生节点/边/可达性、不读栅格数据。
+- **查询**（`EnvironmentQuery`）：`cell_of(node)`、`in_sim_extent_node(node)`、
+  `elevation_at_node(node)`。Mask 一致性在查询层判定——Mask 外的绑定允许
+  存在（装配只保证界内），但上述查询返回 `None` / `False`。
+- **缺省零影响**：`world.yaml` 未填 `environment_mapping` 时 `grid_binding`
+  不存在，查询一律 `None`/`False`，既有行为不变。
+- **待输入**：真实节点的 Albers 坐标来源（人工标定或生成器输出）与数据
+  尚未提供，故 `world.yaml` 本轮不启用映射；机制已就绪，坐标属内容层。
+- **测试**：`tests/test_p3_node_mapping.py`（8 项：绑定与取值、越界/未知节点/
+  缺网格契约/重复登记四类失败关闭、无映射零影响、Mask 外绑定查询为 None、
+  装配期不读数据）。

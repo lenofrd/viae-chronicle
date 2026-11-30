@@ -11,7 +11,7 @@ from typing import Any, Mapping, Optional
 
 from vale.config.schema.natural_params import Season, WeatherType
 from vale.config.schema.spatial_units import SpatialNode
-from vale.core.grid_space import CellValidity
+from vale.core.grid_space import CellRef, CellValidity
 from vale.core.snapshots import ClimateSnapshot
 from vale.core.world import World
 
@@ -125,12 +125,9 @@ class EnvironmentQuery:
         return getattr(world, "environment_seed", None)
 
     @staticmethod
-    def _seed_value(world: World, x: float, y: float, asset_id: str) -> Optional[float]:
+    def _seed_value_at_cell(world: World, cell: CellRef, asset_id: str) -> Optional[float]:
         view = EnvironmentQuery.environment_seed(world)
         if view is None:
-            return None
-        cell = view.grid.locate(x, y)
-        if cell is None:
             return None
         if view.grid.validity(cell.row, cell.col) is not CellValidity.VALID:
             return None
@@ -138,6 +135,16 @@ class EnvironmentQuery:
         if layer is None or layer.is_nodata(cell.row, cell.col):
             return None
         return float(layer.value(cell.row, cell.col))
+
+    @staticmethod
+    def _seed_value(world: World, x: float, y: float, asset_id: str) -> Optional[float]:
+        view = EnvironmentQuery.environment_seed(world)
+        if view is None:
+            return None
+        cell = view.grid.locate(x, y)
+        if cell is None:
+            return None
+        return EnvironmentQuery._seed_value_at_cell(world, cell, asset_id)
 
     @staticmethod
     def in_sim_extent(world: World, x: float, y: float) -> bool:
@@ -173,6 +180,38 @@ class EnvironmentQuery:
                 f"tpi_at 只支持 300/1000/3000 m 三种尺度，实际为 {scale_m!r}"
             )
         return EnvironmentQuery._seed_value(world, x, y, asset)
+
+    # --- P3 第二轮：节点 ↔ Cell 显式登记（world.grid_binding，不进 WorldState） ---
+
+    @staticmethod
+    def cell_of(world: World, node_id: str) -> Optional[CellRef]:
+        """节点登记的像元；未登记映射/未登记节点返回 None（映射必须显式）。"""
+        binding = getattr(world, "grid_binding", None)
+        if binding is None:
+            return None
+        cells = binding.cells_of(node_id)
+        if not cells:
+            return None
+        return min(cells, key=lambda cell: (cell.row, cell.col))
+
+    @staticmethod
+    def in_sim_extent_node(world: World, node_id: str) -> bool:
+        """节点所在像元是否落在模拟范围内（未映射/Mask 外均 False）。"""
+        cell = EnvironmentQuery.cell_of(world, node_id)
+        if cell is None:
+            return False
+        view = EnvironmentQuery.environment_seed(world)
+        if view is None:
+            return False
+        return view.grid.validity(cell.row, cell.col) is CellValidity.VALID
+
+    @staticmethod
+    def elevation_at_node(world: World, node_id: str) -> Optional[float]:
+        """节点所在像元的高程；未映射/Mask 外/NoData 返回 None。"""
+        cell = EnvironmentQuery.cell_of(world, node_id)
+        if cell is None:
+            return None
+        return EnvironmentQuery._seed_value_at_cell(world, cell, "dem")
 
 
 class SpatialQuery:

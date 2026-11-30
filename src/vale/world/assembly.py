@@ -109,6 +109,10 @@ def build_world(config, event_log: EventLog, *, modules: list[Module]) -> World:
         from vale.world.seed_loader import LazyEnvironmentSeed
 
         world.environment_seed_source = LazyEnvironmentSeed(config.world.world_id, seed)
+    # P3 第二轮：节点↔Cell 显式登记（纯配置，不读数据；缺省不登记）。
+    from vale.world.seed_mapping import build_environment_mapping
+
+    build_environment_mapping(config, world)
     # World 默认严格：此处显式校验缺依赖/重名/依赖环/缺 phase，不等首个 tick。
     resolve_order(world.modules)
     return world
