@@ -42,6 +42,11 @@ def add_node(nodes: list[SpatialNode], node_id: str, name: str, kind: NodeType,
     ))
 
 
+# 节点分区覆盖（2026-11-30 裁决）：语义位置优先于类型默认分区。
+# 例：山神庙是 social 类型，但必须落在山地里。
+GEO_SECTOR_OVERRIDES: dict[str, str] = {"mountain_shrine": "MOUNTAIN"}
+
+
 def make_nodes(config, base_spatial: SpatialConfig | None = None) -> list[SpatialNode]:
     rng, nodes = random.Random(config.seed), []
     landmarks = [
@@ -55,7 +60,10 @@ def make_nodes(config, base_spatial: SpatialConfig | None = None) -> list[Spatia
         ("sacred_oak", "神树古栎", NodeType.MOUNTAIN, 38, 9, "foothill", "浅山边缘受敬畏的古栎"),
     ]
     for nid, name, kind, x, y, district, desc in landmarks:
-        add_node(nodes, nid, name, kind, x, y, district, desc, landmark=True, protected=(nid == "sacred_oak"))
+        # 2026-11-30 裁决：山神庙按语义落外环山地（属性覆盖类型默认分区）。
+        extra = {"geo_sector": GEO_SECTOR_OVERRIDES[nid]} if nid in GEO_SECTOR_OVERRIDES else {}
+        add_node(nodes, nid, name, kind, x, y, district, desc,
+                 landmark=True, protected=(nid == "sacred_oak"), **extra)
 
     add_node(nodes, "cui_river", "翠溪主河道", NodeType.WATER, 8, 0, "riverside",
              "南北向宽河；村庄与田地均位于东岸", water_body="river")

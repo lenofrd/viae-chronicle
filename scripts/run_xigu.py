@@ -17,6 +17,7 @@ from vale.core.config_loader import LoadedConfig, load_config
 from vale.core.event_log import EventLog
 from vale.core.scheduler import run_tick
 from vale.world.assembly import build_world, full_modules
+from vale.world.seed_loader import LazyEnvironmentSeed, SeedLoadError
 from vale.world.xigu import XiguGenerationConfig, build_xigu_agents_config, generate_xigu_town
 
 
@@ -26,9 +27,30 @@ def main():
     parser.add_argument("--seed", type=int, default=20261118)
     args = parser.parse_args()
     base = load_config("brookvale-town-001")
-    generated = generate_xigu_town(XiguGenerationConfig(seed=args.seed), base_spatial=base.spatial)
+
+    # P3 第三轮：Seed 只作参考数据库；能读则生成节点坐标，读不到不影响世界生成。
+    seed_view = None
+    seed_cfg = base.world.environment_seed
+    if seed_cfg is not None:
+        try:
+            seed_view = LazyEnvironmentSeed(base.world.world_id, seed_cfg).get()
+        except SeedLoadError as exc:
+            print(f"[warn] Environment Seed 加载失败，本次不生成节点坐标：{exc}", file=sys.stderr)
+    anchor_xy = tuple(seed_cfg.anchor.albers_xy) if seed_cfg is not None else None
+
+    generated = generate_xigu_town(
+        XiguGenerationConfig(seed=args.seed),
+        base_spatial=base.spatial,
+        environment_view=seed_view,
+        anchor_xy=anchor_xy,
+    )
+    world_cfg = base.world
+    if generated.environment_mapping is not None:
+        world_cfg = base.world.model_copy(
+            update={"environment_mapping": generated.environment_mapping}
+        )
     config = LoadedConfig(
-        world=base.world,
+        world=world_cfg,
         natural_params=base.natural_params,
         spatial=generated.spatial,
         agents=build_xigu_agents_config(generated, base.agents.tuning, base.agents),
@@ -66,6 +88,7 @@ def main():
     }
     report = {
         "days": args.days,
+        "georef": generated.georef_summary,
         "initial_population": initial_population,
         "final_population": sum(1 for a in world.state.human.agents.values() if a.alive),
         "births": len(births),

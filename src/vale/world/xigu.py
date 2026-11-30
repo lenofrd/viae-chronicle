@@ -20,9 +20,11 @@ import random
 from dataclasses import dataclass, field
 
 from vale.config.schema.agents import AgentAssets, AgentConfig, AgentSex, AgentsConfig, GatheringActionTuning
+from vale.config.schema.environment_mapping import EnvironmentMappingConfig
 from vale.config.schema.spatial_units import NodeType, SpatialConfig, SpatialNode
 
 from vale.world import settlement
+from vale.world.georef import GeorefParams, georeference_nodes
 from vale.world.nature import ResourcePoolSpec, TerrainCell, VegetationProfile, generate_nature
 from vale.world.settlement import RoadSegment
 
@@ -68,6 +70,10 @@ class XiguGenerationResult:
     seed: int
     # P4：静态植被与栖息地描述（纯数据表达，无行为；P5 种群系统消费）。
     vegetation: dict[str, VegetationProfile] = field(default_factory=dict)
+    # P3 第三轮（2026-11-30 裁决）：生成器输出的节点↔像元登记（Albers 米）。
+    # 仅当调用方提供 Environment Seed 视图时生成；否则 None（世界生成不受影响）。
+    environment_mapping: EnvironmentMappingConfig | None = None
+    georef_summary: dict = field(default_factory=dict)
 
     def node(self, node_id: str) -> SpatialNode:
         for node in self.spatial.nodes:
@@ -76,8 +82,19 @@ class XiguGenerationResult:
         raise KeyError(node_id)
 
 
-def generate_xigu_town(config: XiguGenerationConfig | None = None, base_spatial: SpatialConfig | None = None):
-    """Generate geography, seasonal resource pools, least-cost roads and route matrices."""
+def generate_xigu_town(
+    config: XiguGenerationConfig | None = None,
+    base_spatial: SpatialConfig | None = None,
+    environment_view=None,
+    anchor_xy: tuple[float, float] | None = None,
+    georef_params: GeorefParams | None = None,
+):
+    """Generate geography, seasonal resource pools, least-cost roads and route matrices.
+
+    ``environment_view``（可选）：P3 第三轮起，若提供 Environment Seed 只读视图，
+    生成器按「类型分区 + 顺序栅格 + 软参考」为每个节点输出 Albers 坐标登记；
+    不提供则不生成映射，世界内容与既有基线完全一致（生成器自主，数据只作参考）。
+    """
     cfg = config or XiguGenerationConfig()
     nature = generate_nature(cfg)
     nodes = settlement.make_nodes(cfg, base_spatial)
@@ -98,9 +115,18 @@ def generate_xigu_town(config: XiguGenerationConfig | None = None, base_spatial:
             field_ids, key=lambda field_id: (matrix[home.id].get(field_id, math.inf), field_id)
         )
     edges = settlement.build_distance_edges(roads)
+    mapping = None
+    summary: dict = {}
+    if environment_view is not None:
+        if anchor_xy is None:
+            raise ValueError("提供 environment_view 时必须给出冻结锚点坐标 anchor_xy")
+        georef = georeference_nodes(environment_view, anchor_xy, nodes, georef_params)
+        mapping = georef.mapping
+        summary = georef.summary
     return XiguGenerationResult(SpatialConfig(nodes=nodes, distance_edges=edges),
                                 nature.terrain, nature.resources, roads, distances, matrix,
-                                household_work_nodes, cfg.seed, nature.vegetation)
+                                household_work_nodes, cfg.seed, nature.vegetation,
+                                mapping, summary)
 
 
 def build_xigu_agents_config(
