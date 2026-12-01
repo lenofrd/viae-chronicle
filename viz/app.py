@@ -54,6 +54,19 @@ GRANULARITIES = {"逐事件": "event", "按天": "day", "按事件簇": "cluster
 SPEEDS = {"0.5×": 2.0, "1×": 1.0, "2×": 0.5, "4×": 0.25, "全速": 0.0}
 DEFAULT_RENDER_CAP = 2000
 FOCUS_TITLES = {"work": "劳作", "social": "关系与生命", "economy": "经济"}
+
+UI_BG = "#F2F5F9"
+UI_PANEL = "#FFFFFF"
+UI_SUBTLE = "#F7F9FC"
+UI_TEXT = "#243447"
+UI_MUTED = "#64748B"
+UI_BORDER = "#D8E1EC"
+UI_ACCENT = "#356AE6"
+UI_ACCENT_HOVER = "#2857C5"
+UI_SELECTION = "#DFEAFF"
+UI_DANGER = "#C94B54"
+UI_DANGER_HOVER = "#AB3942"
+UI_FONT = "Microsoft YaHei UI"
 PINNED_HINT = "已暂停跟随 · 点「回到最新」恢复"
 
 
@@ -143,83 +156,244 @@ class ValeApp:
         self.household_view_var = tk.StringVar()
         self.focus_count_vars = {key: tk.StringVar(value="尚未加载") for key in FOCUS_TITLES}
 
+    def _configure_style(self) -> None:
+        """统一的浅色桌面主题；只改外观，不改变控件行为。"""
+        self.root.configure(background=UI_BG)
+        style = ttk.Style(self.root)
+        if "clam" in style.theme_names():
+            style.theme_use("clam")
+        base_font = (UI_FONT, 10)
+        style.configure(".", font=base_font, background=UI_PANEL, foreground=UI_TEXT)
+        style.configure("App.TFrame", background=UI_BG)
+        style.configure("TFrame", background=UI_PANEL)
+        style.configure("TLabel", background=UI_PANEL, foreground=UI_TEXT)
+        style.configure("App.TLabel", background=UI_BG)
+        style.configure("Muted.TLabel", foreground=UI_MUTED)
+        style.configure("Status.TLabel", background=UI_BG, foreground=UI_MUTED)
+        style.configure("Metric.TLabel", foreground=UI_ACCENT, font=(UI_FONT, 10, "bold"))
+        style.configure("Title.TLabel", font=(UI_FONT, 11, "bold"))
+        style.configure(
+            "Heading.App.TLabel", background=UI_BG, foreground=UI_TEXT,
+            font=(UI_FONT, 18, "bold"),
+        )
+        style.configure(
+            "Subtitle.App.TLabel", background=UI_BG, foreground=UI_MUTED,
+            font=(UI_FONT, 10),
+        )
+        style.configure("Section.TLabel", foreground=UI_TEXT, font=(UI_FONT, 11, "bold"))
+
+        style.configure(
+            "TLabelframe", background=UI_PANEL, bordercolor=UI_BORDER,
+            lightcolor=UI_BORDER, darkcolor=UI_BORDER, borderwidth=1, relief="solid",
+        )
+        style.configure(
+            "TLabelframe.Label", background=UI_PANEL, foreground=UI_TEXT,
+            font=(UI_FONT, 10, "bold"), padding=(4, 0),
+        )
+        style.configure(
+            "TButton", background=UI_SUBTLE, foreground=UI_TEXT, bordercolor=UI_BORDER,
+            lightcolor=UI_BORDER, darkcolor=UI_BORDER, padding=(12, 7), relief="flat",
+            focuscolor=UI_ACCENT, cursor="hand2",
+        )
+        style.map(
+            "TButton",
+            background=[("pressed", "#E3E9F2"), ("active", "#EAF0F8"), ("disabled", UI_SUBTLE)],
+            foreground=[("disabled", "#9AA7B8")],
+            bordercolor=[("active", "#AFC2D8"), ("focus", UI_ACCENT)],
+        )
+        for name, color, hover in (
+            ("Accent", UI_ACCENT, UI_ACCENT_HOVER),
+            ("Danger", UI_DANGER, UI_DANGER_HOVER),
+        ):
+            style.configure(
+                f"{name}.TButton", background=color, foreground="#FFFFFF", bordercolor=color,
+                lightcolor=color, darkcolor=color, padding=(14, 7), font=(UI_FONT, 10, "bold"),
+            )
+            style.map(
+                f"{name}.TButton",
+                background=[("pressed", hover), ("active", hover), ("disabled", "#DCE3EC")],
+                foreground=[("disabled", "#96A3B4")],
+                bordercolor=[("focus", color), ("active", hover)],
+            )
+
+        for widget_style in ("TEntry", "TCombobox", "TSpinbox"):
+            style.configure(
+                widget_style, fieldbackground=UI_SUBTLE, background=UI_PANEL, foreground=UI_TEXT,
+                bordercolor=UI_BORDER, lightcolor=UI_BORDER, darkcolor=UI_BORDER,
+                arrowcolor=UI_MUTED, insertcolor=UI_TEXT, padding=5,
+            )
+            style.map(
+                widget_style,
+                bordercolor=[("focus", UI_ACCENT), ("active", "#AFC2D8")],
+                fieldbackground=[("readonly", UI_SUBTLE), ("disabled", "#EEF2F6")],
+                foreground=[("disabled", "#96A3B4")],
+                selectbackground=[("readonly", UI_SELECTION)],
+                selectforeground=[("readonly", UI_TEXT)],
+            )
+
+        style.configure(
+            "TNotebook", background=UI_PANEL, borderwidth=0, tabmargins=(4, 5, 4, 0),
+        )
+        style.configure(
+            "TNotebook.Tab", background="#EAF0F6", foreground=UI_MUTED,
+            padding=(15, 8), borderwidth=0,
+        )
+        style.map(
+            "TNotebook.Tab",
+            background=[("selected", UI_PANEL), ("active", "#F3F7FC")],
+            foreground=[("selected", UI_ACCENT), ("active", UI_TEXT)],
+        )
+        style.configure(
+            "Treeview", background=UI_PANEL, fieldbackground=UI_PANEL, foreground=UI_TEXT,
+            rowheight=30, borderwidth=1, relief="solid", bordercolor=UI_BORDER,
+            lightcolor=UI_BORDER, darkcolor=UI_BORDER,
+        )
+        style.map(
+            "Treeview", background=[("selected", UI_SELECTION)], foreground=[("selected", "#173D7A")],
+        )
+        style.configure(
+            "Treeview.Heading", background="#EAF0F6", foreground="#3C4F65",
+            font=(UI_FONT, 10, "bold"), padding=(8, 7), borderwidth=0, relief="flat",
+        )
+        style.map("Treeview.Heading", background=[("active", "#DDE7F2")])
+        style.configure(
+            "TScrollbar", background="#C5D1DE", troughcolor=UI_SUBTLE,
+            bordercolor=UI_SUBTLE, arrowcolor=UI_MUTED, relief="flat",
+        )
+        style.map("TScrollbar", background=[("active", "#9FB2C7")])
+        style.configure("TPanedwindow", background=UI_BG)
+
+    def _style_text_widgets(self, parent) -> None:
+        """tk.Text 不走 ttk 主题，单独统一成与表格一致的阅读区。"""
+        for widget in parent.winfo_children():
+            if isinstance(widget, tk.Text):
+                widget.configure(
+                    background=UI_SUBTLE, foreground=UI_TEXT, insertbackground=UI_TEXT,
+                    selectbackground=UI_SELECTION, selectforeground=UI_TEXT,
+                    font=(UI_FONT, 10), relief="flat", borderwidth=0,
+                    highlightthickness=1, highlightbackground=UI_BORDER, highlightcolor=UI_ACCENT,
+                    padx=10, pady=8, spacing1=2, spacing3=4,
+                )
+            self._style_text_widgets(widget)
+
+    def _native_checkbutton(self, parent, text, variable, command=None):
+        """使用 Windows 原生勾选框：已选显示 ✓，避免 clam 主题的叉形标记歧义。"""
+        return tk.Checkbutton(
+            parent, text=text, variable=variable, command=command,
+            background=UI_PANEL, foreground=UI_TEXT,
+            activebackground=UI_PANEL, activeforeground=UI_ACCENT, selectcolor=UI_PANEL,
+            font=(UI_FONT, 10), relief="flat", borderwidth=0, highlightthickness=0,
+            cursor="hand2", padx=4, pady=2,
+        )
+
     def _build_ui(self) -> None:
         self.root.title("Vale Chronicle · 溪谷镇人生档案")
         self.root.geometry("1440x900")
         self.root.minsize(1100, 700)
-        style = ttk.Style()
-        style.configure("Treeview", rowheight=25)
-        style.configure("Title.TLabel", font=("TkDefaultFont", 11, "bold"))
+        self._configure_style()
 
-        outer = ttk.Frame(self.root, padding=8)
+        outer = ttk.Frame(self.root, padding=12, style="App.TFrame")
         outer.pack(fill="both", expand=True)
         outer.columnconfigure(0, weight=1)
-        outer.rowconfigure(2, weight=1)
+        outer.rowconfigure(3, weight=1)
 
-        run_frame = ttk.LabelFrame(outer, text="世界运行控制", padding=6)
-        run_frame.grid(row=0, column=0, sticky="ew", pady=(0, 6))
-        self.start_button = ttk.Button(run_frame, text="启动新模拟", command=self.start_simulation)
+        header = ttk.Frame(outer, style="App.TFrame", padding=(2, 0, 2, 10))
+        header.grid(row=0, column=0, sticky="ew")
+        ttk.Label(header, text="Vale Chronicle", style="Heading.App.TLabel").pack(side="left")
+        ttk.Label(
+            header, text="溪谷镇人生档案 · 事件溯源观察器", style="Subtitle.App.TLabel"
+        ).pack(side="left", padx=(14, 0), pady=(8, 0))
+
+        run_frame = ttk.LabelFrame(outer, text="世界运行控制", padding=10)
+        run_frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        run_actions = ttk.Frame(run_frame)
+        run_actions.pack(fill="x")
+        self.start_button = ttk.Button(
+            run_actions, text="启动新模拟", command=self.start_simulation, style="Accent.TButton"
+        )
         self.start_button.pack(side="left")
-        self.run_button = ttk.Button(run_frame, text="运行", command=self.run_simulation, state="disabled")
-        self.run_button.pack(side="left", padx=(6, 0))
-        self.pause_button = ttk.Button(run_frame, text="暂停", command=self.pause_simulation, state="disabled")
-        self.pause_button.pack(side="left", padx=(6, 0))
-        self.step_button = ttk.Button(run_frame, text="单步", command=self.step_simulation, state="disabled")
-        self.step_button.pack(side="left", padx=(6, 0))
-        self.stop_button = ttk.Button(run_frame, text="停止", command=self.stop_simulation, state="disabled")
-        self.stop_button.pack(side="left", padx=(6, 0))
-        ttk.Label(run_frame, text="速度").pack(side="left", padx=(14, 3))
-        speed = ttk.Combobox(run_frame, textvariable=self.speed_var, values=list(SPEEDS), width=6, state="readonly")
+        self.run_button = ttk.Button(
+            run_actions, text="运行", command=self.run_simulation, state="disabled", style="Accent.TButton"
+        )
+        self.run_button.pack(side="left", padx=(8, 0))
+        self.pause_button = ttk.Button(run_actions, text="暂停", command=self.pause_simulation, state="disabled")
+        self.pause_button.pack(side="left", padx=(8, 0))
+        self.step_button = ttk.Button(run_actions, text="单步", command=self.step_simulation, state="disabled")
+        self.step_button.pack(side="left", padx=(8, 0))
+        self.stop_button = ttk.Button(
+            run_actions, text="停止", command=self.stop_simulation, state="disabled", style="Danger.TButton"
+        )
+        self.stop_button.pack(side="left", padx=(8, 0))
+        ttk.Label(run_actions, text="速度", style="Muted.TLabel").pack(side="left", padx=(16, 4))
+        speed = ttk.Combobox(run_actions, textvariable=self.speed_var, values=list(SPEEDS), width=6, state="readonly")
         speed.pack(side="left")
         speed.bind("<<ComboboxSelected>>", lambda _event: self.change_speed())
-        ttk.Checkbutton(run_frame, text="自动刷新", variable=self.auto_refresh_var).pack(side="left", padx=12)
-        ttk.Checkbutton(
-            run_frame, text="跟随最新", variable=self.follow_latest_var, command=self._on_follow_toggled
+        self._native_checkbutton(run_actions, "自动刷新", self.auto_refresh_var).pack(side="left", padx=12)
+        self._native_checkbutton(
+            run_actions, "跟随最新", self.follow_latest_var, command=self._on_follow_toggled
         ).pack(side="left")
-        self.follow_button = ttk.Button(run_frame, text="回到最新", command=self.back_to_latest)
-        self.follow_button.pack(side="left", padx=(6, 0))
-        ttk.Label(run_frame, textvariable=self.tick_var).pack(side="left", padx=6)
-        ttk.Label(run_frame, textvariable=self.population_var).pack(side="left", padx=6)
-        ttk.Label(run_frame, textvariable=self.deaths_var).pack(side="left", padx=6)
-        ttk.Label(run_frame, textvariable=self.sim_status_var).pack(side="left", padx=6)
+        self.follow_button = ttk.Button(run_actions, text="回到最新", command=self.back_to_latest)
+        self.follow_button.pack(side="left", padx=(8, 0))
+        run_status = ttk.Frame(run_frame)
+        run_status.pack(fill="x", pady=(8, 0))
+        ttk.Label(run_status, textvariable=self.tick_var, style="Muted.TLabel").pack(side="left", padx=(0, 16))
+        ttk.Label(run_status, textvariable=self.population_var, style="Metric.TLabel").pack(side="left", padx=(0, 16))
+        ttk.Label(run_status, textvariable=self.deaths_var, style="Muted.TLabel").pack(side="left", padx=(0, 16))
+        ttk.Label(run_status, textvariable=self.sim_status_var, style="Muted.TLabel").pack(side="left")
 
-        filter_frame = ttk.LabelFrame(outer, text="筛选与显示", padding=6)
-        filter_frame.grid(row=1, column=0, sticky="ew", pady=(0, 6))
-        self.type_combo = self._filter_combo(filter_frame, "事件类型", self.type_var, 0, 0, 20)
-        self.agent_filter_combo = self._filter_combo(filter_frame, "角色", self.agent_filter_var, 0, 2, 18)
-        self.household_combo = self._filter_combo(filter_frame, "家庭", self.household_filter_var, 0, 4, 18)
-        self.location_combo = self._filter_combo(filter_frame, "地点", self.location_filter_var, 0, 6, 18)
-        self._filter_entry(filter_frame, "Tick 从", self.from_var, 1, 0)
-        self._filter_entry(filter_frame, "到", self.to_var, 1, 2)
-        ttk.Label(filter_frame, text="时间粒度").grid(row=1, column=4, sticky="w", padx=(8, 3), pady=3)
+        filter_frame = ttk.LabelFrame(outer, text="筛选与显示", padding=10)
+        filter_frame.grid(row=2, column=0, sticky="ew", pady=(0, 8))
+        primary_filters = ttk.Frame(filter_frame)
+        primary_filters.pack(fill="x")
+        self.type_combo = self._filter_combo(primary_filters, "事件类型", self.type_var, 0, 0, 20)
+        self.agent_filter_combo = self._filter_combo(primary_filters, "角色", self.agent_filter_var, 0, 2, 18)
+        self.household_combo = self._filter_combo(primary_filters, "家庭", self.household_filter_var, 0, 4, 18)
+        self.location_combo = self._filter_combo(primary_filters, "地点", self.location_filter_var, 0, 6, 18)
+
+        display_filters = ttk.Frame(filter_frame)
+        display_filters.pack(fill="x", pady=(8, 0))
+        self._filter_entry(display_filters, "Tick 从", self.from_var, 0, 0)
+        self._filter_entry(display_filters, "到", self.to_var, 0, 2)
+        ttk.Label(display_filters, text="时间粒度").grid(row=0, column=4, sticky="w", padx=(8, 3), pady=4)
         ttk.Combobox(
-            filter_frame, textvariable=self.granularity_var, values=list(GRANULARITIES), width=10, state="readonly"
-        ).grid(row=1, column=5, sticky="w", pady=3)
-        ttk.Label(filter_frame, text="聚合间隔").grid(row=1, column=6, sticky="w", padx=(6, 3), pady=3)
-        gap_spin = ttk.Spinbox(filter_frame, from_=1, to=360, width=5, textvariable=self.span_gap_var)
-        gap_spin.grid(row=1, column=7, sticky="w", pady=3)
+            display_filters, textvariable=self.granularity_var, values=list(GRANULARITIES), width=10, state="readonly"
+        ).grid(row=0, column=5, sticky="w", pady=4)
+        ttk.Label(display_filters, text="聚合间隔").grid(row=0, column=6, sticky="w", padx=(6, 3), pady=4)
+        gap_spin = ttk.Spinbox(display_filters, from_=1, to=360, width=5, textvariable=self.span_gap_var)
+        gap_spin.grid(row=0, column=7, sticky="w", pady=4)
         gap_spin.bind("<Return>", lambda _e: self.apply_filters())
-        ttk.Label(filter_frame, text="显示条数").grid(row=1, column=8, sticky="w", padx=(6, 3), pady=3)
+        ttk.Label(display_filters, text="显示条数").grid(row=0, column=8, sticky="w", padx=(6, 3), pady=4)
         cap_spin = ttk.Spinbox(
-            filter_frame, from_=100, to=100000, increment=100, width=7, textvariable=self.render_cap_var
+            display_filters, from_=100, to=100000, increment=100, width=7, textvariable=self.render_cap_var
         )
-        cap_spin.grid(row=1, column=9, sticky="w", pady=3)
+        cap_spin.grid(row=0, column=9, sticky="w", pady=4)
         cap_spin.bind("<Return>", lambda _e: self.apply_filters())
-        ttk.Button(filter_frame, text="应用筛选", command=self.apply_filters).grid(row=1, column=10, padx=4, pady=3)
-        ttk.Button(filter_frame, text="清空", command=self.clear_filters).grid(row=1, column=11, padx=4, pady=3)
-        ttk.Label(filter_frame, text="跳转 tick").grid(row=1, column=12, sticky="e", padx=(8, 3), pady=3)
-        ttk.Entry(filter_frame, textvariable=self.jump_var, width=8).grid(row=1, column=13, sticky="w", pady=3)
-        ttk.Button(filter_frame, text="跳转", command=self.jump_to_tick).grid(row=1, column=14, padx=4, pady=3)
-        ttk.Button(filter_frame, text="打开事件库", command=self.open_database).grid(row=1, column=15, padx=4, pady=3)
-        ttk.Button(filter_frame, text="刷新", command=self.refresh).grid(row=1, column=16, padx=4, pady=3)
+        ttk.Button(display_filters, text="应用筛选", command=self.apply_filters, style="Accent.TButton").grid(
+            row=0, column=10, padx=5, pady=4
+        )
+        ttk.Button(display_filters, text="清空", command=self.clear_filters).grid(row=0, column=11, padx=4, pady=4)
+
+        stream_actions = ttk.Frame(filter_frame)
+        stream_actions.pack(fill="x", pady=(8, 0))
+        ttk.Label(stream_actions, text="跳转 tick").pack(side="left", padx=(6, 3))
+        ttk.Entry(stream_actions, textvariable=self.jump_var, width=8).pack(side="left")
+        ttk.Button(stream_actions, text="跳转", command=self.jump_to_tick).pack(side="left", padx=(5, 0))
+        ttk.Button(stream_actions, text="打开事件库", command=self.open_database).pack(side="left", padx=(8, 0))
+        ttk.Button(stream_actions, text="刷新", command=self.refresh).pack(side="left", padx=(8, 0))
 
         self.main_paned = ttk.PanedWindow(outer, orient="vertical")
-        self.main_paned.grid(row=2, column=0, sticky="nsew")
+        self.main_paned.grid(row=3, column=0, sticky="nsew")
         upper = ttk.PanedWindow(self.main_paned, orient="horizontal")
         self.main_paned.add(upper, weight=5)
 
-        event_frame = ttk.Frame(upper)
+        event_frame = ttk.Frame(upper, padding=(0, 0, 4, 0))
         upper.add(event_frame, weight=3)
+        event_header = ttk.Frame(event_frame)
+        event_header.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 7))
+        ttk.Label(event_header, text="事件时间线", style="Section.TLabel").pack(side="left")
+        ttk.Label(event_header, text="世界中的变化按时间顺序记录在这里", style="Muted.TLabel").pack(
+            side="left", padx=(12, 0), pady=(2, 0)
+        )
         columns = ("tick", "type", "people", "summary", "count")
         self.event_tree = ttk.Treeview(event_frame, columns=columns, show="tree headings", selectmode="browse")
         self.event_tree.heading("#0", text="时间 / 分组")
@@ -234,15 +408,15 @@ class ValeApp:
         self.event_tree.column("people", width=180, stretch=False)
         self.event_tree.column("summary", width=520)
         self.event_tree.column("count", width=55, anchor="center", stretch=False)
-        self.event_tree.tag_configure("turning", background="#fff0bf")
-        self.event_tree.tag_configure("favorite", foreground="#075ea8")
+        self.event_tree.tag_configure("turning", background="#FFF3D6", foreground="#76530A")
+        self.event_tree.tag_configure("favorite", foreground=UI_ACCENT)
         yscroll = ttk.Scrollbar(event_frame, orient="vertical", command=self.event_tree.yview)
         xscroll = ttk.Scrollbar(event_frame, orient="horizontal", command=self.event_tree.xview)
         self.event_tree.configure(yscrollcommand=yscroll.set, xscrollcommand=xscroll.set)
-        self.event_tree.grid(row=0, column=0, sticky="nsew")
-        yscroll.grid(row=0, column=1, sticky="ns")
-        xscroll.grid(row=1, column=0, sticky="ew")
-        event_frame.rowconfigure(0, weight=1)
+        self.event_tree.grid(row=1, column=0, sticky="nsew")
+        yscroll.grid(row=1, column=1, sticky="ns")
+        xscroll.grid(row=2, column=0, sticky="ew")
+        event_frame.rowconfigure(1, weight=1)
         event_frame.columnconfigure(0, weight=1)
         self.event_tree.bind("<<TreeviewSelect>>", self._on_event_select)
 
@@ -260,10 +434,11 @@ class ValeApp:
         self._pane_layout_done = False
         self.main_paned.bind("<Configure>", self._on_paned_configure)
 
-        status = ttk.Frame(outer)
-        status.grid(row=3, column=0, sticky="ew", pady=(6, 0))
-        ttk.Label(status, textvariable=self.source_var).pack(side="left")
-        ttk.Label(status, textvariable=self.status_var).pack(side="right")
+        status = ttk.Frame(outer, style="App.TFrame", padding=(2, 2, 2, 0))
+        status.grid(row=4, column=0, sticky="ew", pady=(8, 0))
+        ttk.Label(status, textvariable=self.source_var, style="Status.TLabel").pack(side="left")
+        ttk.Label(status, textvariable=self.status_var, style="Status.TLabel").pack(side="right")
+        self._style_text_widgets(self.root)
 
     def _filter_combo(self, parent, label, variable, row, column, width):
         ttk.Label(parent, text=label).grid(row=row, column=column, sticky="w", padx=(6, 3), pady=3)
