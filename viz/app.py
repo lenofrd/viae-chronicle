@@ -21,6 +21,7 @@ from viz.data import (  # noqa: E402
     UNKNOWN,
     EventGroup,
     EventSource,
+    PopulationState,
     activity_spans,
     agent_profile,
     biography,
@@ -32,14 +33,18 @@ from viz.data import (  # noqa: E402
     event_locations,
     event_people,
     event_summary,
+    event_type_label,
     filter_events,
     focus_category,
     focus_events,
     group_events,
     household_profile,
+    initial_population,
     location_names,
     person_label,
+    scan_population,
     turning_point,
+    update_population,
     world_config,
 )
 from viz.simulation import SimulationController  # noqa: E402
@@ -72,6 +77,7 @@ class ValeApp:
         self.user_pinned = False  # 运行中用户点击非最新事件 → 暂停跟随，直至点回最新/重启模拟
         self.cfg = world_config()
         self.names = location_names(self.cfg)
+        self.population_state = PopulationState(base=initial_population(self.cfg))
         self.messages: queue.Queue = queue.Queue()
         self.closing = False
         self.loading = False
@@ -88,6 +94,7 @@ class ValeApp:
         self.favorite_events: set[int] = set()
         self.agent_options: dict[str, str] = {ALL: ""}
         self.location_options: dict[str, str] = {ALL: ""}
+        self.type_options: dict[str, str] = {ALL: ""}  # 显示名（中文）→ 原始事件类型
         self._people_map: dict[str, str] = {}
         self._location_map: dict[str, str] = {}
         self._type_values: set[str] = set()
@@ -117,6 +124,8 @@ class ValeApp:
         self.status_var = tk.StringVar(value="正在加载事件…")
         self.sim_status_var = tk.StringVar(value="模拟未启动")
         self.tick_var = tk.StringVar(value="当前 tick：—")
+        self.population_var = tk.StringVar(value="存活：—")
+        self.deaths_var = tk.StringVar(value="死亡：—")
         self.speed_var = tk.StringVar(value="1×")
         self.auto_refresh_var = tk.BooleanVar(value=True)
         self.follow_latest_var = tk.BooleanVar(value=True)
@@ -170,6 +179,8 @@ class ValeApp:
         self.follow_button = ttk.Button(run_frame, text="回到最新", command=self.back_to_latest)
         self.follow_button.pack(side="left", padx=(6, 0))
         ttk.Label(run_frame, textvariable=self.tick_var).pack(side="left", padx=6)
+        ttk.Label(run_frame, textvariable=self.population_var).pack(side="left", padx=6)
+        ttk.Label(run_frame, textvariable=self.deaths_var).pack(side="left", padx=6)
         ttk.Label(run_frame, textvariable=self.sim_status_var).pack(side="left", padx=6)
 
         filter_frame = ttk.LabelFrame(outer, text="筛选与显示", padding=6)
@@ -426,6 +437,25 @@ class ValeApp:
             self.load_source(self.source, incremental=True)
         self.root.after(1000, self._auto_refresh)
 
+    def _resolve_type_filter(self):
+        """类型下拉显示文本 → 原始事件类型列表。
+
+        容忍首尾空白与部分输入（唯一包含该片段的标签即命中）；直接输入英文原名也支持；
+        无命中按原文透传（兼容尚未加中文映射的新类型）；多义时提示从下拉选择。
+        返回 (类型列表或 None, 错误提示或 None)。
+        """
+        text = self.type_var.get().strip()
+        if not text or text == ALL:
+            return None, None
+        if text in self.type_options:
+            return [self.type_options[text]], None
+        hits = [raw for label, raw in self.type_options.items() if label != ALL and text in label]
+        if len(hits) == 1:
+            return [hits[0]], None
+        if len(hits) > 1:
+            return None, f"事件类型「{text}」匹配多个，请从下拉列表选择"
+        return [text], None
+
     def apply_filters(self) -> None:
         try:
             tick_from = int(self.from_var.get()) if self.from_var.get().strip() else None
@@ -436,9 +466,13 @@ class ValeApp:
         if tick_from is not None and tick_to is not None and tick_from > tick_to:
             self.status_var.set("Tick 下界不能大于上界")
             return
+        event_types, type_error = self._resolve_type_filter()
+        if type_error:
+            self.status_var.set(type_error)
+            return
         criteria = {
             "agent": self.agent_options.get(self.agent_filter_var.get(), self.agent_filter_var.get()),
-            "event_types": None if self.type_var.get() == ALL else [self.type_var.get()],
+            "event_types": event_types,
             "household": None if self.household_filter_var.get() == ALL else self.household_filter_var.get(),
             "location": self.location_options.get(self.location_filter_var.get(), self.location_filter_var.get()),
             "tick_from": tick_from,
@@ -515,6 +549,11 @@ class ValeApp:
             pass
         self.root.after(50, self._poll_messages)
 
+    def _update_population_label(self) -> None:
+        alive = self.population_state.alive
+        self.population_var.set("存活：—" if alive is None else f"存活：{alive} 人")
+        self.deaths_var.set(f"死亡：{self.population_state.total_deaths} 人")
+
     def _update_stream_status(self, extra: str = "") -> None:
         shown = len(self.event_rows)
         base = f"显示 {shown} / 共 {len(self.events)} 条事件"
@@ -534,6 +573,8 @@ class ValeApp:
         self.events = events
         self.event_by_id = {int(event["id"]): event for event in events}
         self.last_event_id = max(self.event_by_id, default=None)
+        self.population_state = scan_population(events, initial_population(self.cfg))
+        self._update_population_label()
         self.stream_new_hint = False
         self._refresh_options()
         for category in FOCUS_TITLES:
@@ -595,6 +636,8 @@ class ValeApp:
             self.events.append(event)
             self.event_by_id[event_id] = event
             self.last_event_id = max(self.last_event_id or 0, event_id)
+        update_population(self.population_state, new_events)
+        self._update_population_label()
         with self._index_lock:
             if self.person_index is not None:
                 # 索引已就绪：增量追加；构建中则跳过（构建线程收尾时会补齐快照之后的事件）
@@ -639,7 +682,11 @@ class ValeApp:
             for location in event_locations(event):
                 label = f"{self.names[location]}（{location}）" if location in self.names else location
                 self._location_map[label] = location
-        self.type_combo.configure(values=[ALL] + sorted(self._type_values))
+        self.type_options = {
+            ALL: "",
+            **{event_type_label(value): value for value in sorted(self._type_values, key=event_type_label)},
+        }
+        self.type_combo.configure(values=list(self.type_options))
         self.agent_options = {ALL: "", **dict(sorted(self._people_map.items()))}
         self.location_options = {ALL: "", **dict(sorted(self._location_map.items()))}
         household_values = [ALL] + sorted(self._household_values)
@@ -659,7 +706,7 @@ class ValeApp:
 
     def _event_values(self, event):
         people = "、".join(person_label(person) for person in event_people(event)[:3])
-        return (event.get("tick", ""), event.get("event_type", ""), people, event_summary(event, self.names), 1)
+        return (event.get("tick", ""), event_type_label(event.get("event_type")), people, event_summary(event, self.names), 1)
 
     def _last_visible_event_id(self):
         """树中最后一个可见事件 id（分组模式取末组的末行）。"""
@@ -728,7 +775,8 @@ class ValeApp:
                 continue
             parent = f"group:{_iid_safe(group.key)}"
             types = {event.get("event_type", "") for event in group.events}
-            values = (group.tick, types.pop() if len(types) == 1 else "混合", "", event_summary(first, self.names), len(group.events))
+            type_text = event_type_label(types.pop()) if len(types) == 1 else "混合"
+            values = (group.tick, type_text, "", event_summary(first, self.names), len(group.events))
             self.event_tree.insert("", "end", iid=parent, text=group.label, values=values, open=False)
             self.main_row_event[parent] = int(first["id"])
             if activity_mode:
@@ -862,7 +910,7 @@ class ValeApp:
         turn = turning_point(event)
         lines = [
             f"事件 #{event_id} · Tick {event.get('tick')} · {calendar_label(int(event.get('tick', 0)), self.cfg)}",
-            f"类型：{event.get('event_type')}" + (f"    关键转折：{turn}" if turn else ""),
+            f"类型：{event_type_label(event.get('event_type'))}" + (f"    关键转折：{turn}" if turn else ""),
             "",
             event_summary(event, self.names),
             "",
@@ -1002,7 +1050,10 @@ class ValeApp:
         for event in events:
             event_id = int(event["id"])
             iid = f"{kind}:{event_id}"
-            tree.insert("", "end", iid=iid, values=(event.get("tick"), event.get("event_type"), event_summary(event, self.names)))
+            tree.insert(
+                "", "end", iid=iid,
+                values=(event.get("tick"), event_type_label(event.get("event_type")), event_summary(event, self.names)),
+            )
             self.profile_row_event[kind][iid] = event_id
 
     def _on_profile_event(self, kind) -> None:
@@ -1022,16 +1073,17 @@ class ValeApp:
         for event in events:
             by_type.setdefault(str(event.get("event_type", "")), []).append(event)
         self._focus_counts[category] = {event_type: len(items) for event_type, items in by_type.items()}
-        for type_index, (event_type, items) in enumerate(sorted(by_type.items())):
+        for type_index, (event_type, items) in enumerate(sorted(by_type.items(), key=lambda item: event_type_label(item[0]))):
             parent = f"{category}:type:{type_index}"
-            tree.insert("", "end", iid=parent, text=f"{event_type}（{len(items)}）", values=("", "", ""))
+            tree.insert("", "end", iid=parent, text=f"{event_type_label(event_type)}（{len(items)}）", values=("", "", ""))
             self._focus_type_rows[category][event_type] = parent
             for event in items:
                 event_id = int(event["id"])
                 iid = f"{category}:event:{event_id}"
                 tree.insert(
                     parent, "end", iid=iid, text=f"#{event_id}",
-                    values=(event.get("tick"), event_type, event_summary(event, self.names)), tags=self._event_tags(event),
+                    values=(event.get("tick"), event_type_label(event_type), event_summary(event, self.names)),
+                    tags=self._event_tags(event),
                 )
                 self.focus_row_event[category][iid] = event_id
         self._update_focus_counts_label(category)
@@ -1049,15 +1101,15 @@ class ValeApp:
             parent = type_rows.get(event_type)
             if parent is None or not tree.exists(parent):
                 parent = f"{category}:type:{len(type_rows)}"
-                tree.insert("", "end", iid=parent, text=f"{event_type}（1）", values=("", "", ""))
+                tree.insert("", "end", iid=parent, text=f"{event_type_label(event_type)}（1）", values=("", "", ""))
                 type_rows[event_type] = parent
             else:
-                tree.item(parent, text=f"{event_type}（{counts[event_type]}）")
+                tree.item(parent, text=f"{event_type_label(event_type)}（{counts[event_type]}）")
             event_id = int(event["id"])
             iid = f"{category}:event:{event_id}"
             tree.insert(
                 parent, "end", iid=iid, text=f"#{event_id}",
-                values=(event.get("tick"), event_type, event_summary(event, self.names)),
+                values=(event.get("tick"), event_type_label(event_type), event_summary(event, self.names)),
                 tags=self._event_tags(event),
             )
             self.focus_row_event[category][iid] = event_id
@@ -1065,7 +1117,10 @@ class ValeApp:
 
     def _update_focus_counts_label(self, category) -> None:
         counts = self._focus_counts.get(category, {})
-        summary = " · ".join(f"{event_type} {count}" for event_type, count in sorted(counts.items()))
+        summary = " · ".join(
+            f"{event_type_label(event_type)} {count}"
+            for event_type, count in sorted(counts.items(), key=lambda item: event_type_label(item[0]))
+        )
         self.focus_count_vars[category].set(f"共 {sum(counts.values())} 条" + (f" · {summary}" if summary else ""))
 
     def _on_focus_event(self, category) -> None:
