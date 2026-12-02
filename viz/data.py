@@ -54,6 +54,78 @@ _FOCUS_ECONOMY = {
     "debt_collection_attempt", "birth_asset_transfer",
     "debt_deferred",  # 任务15：债务延期是经济行为
 }
+# 事件类型 → 界面显示中文名；未列出的类型原样展示（便于发现新增类型）
+EVENT_TYPE_LABELS = {
+    # 世界 / 环境
+    "weather_changed": "天气变化",
+    "season_changed": "季节更替",
+    "water_level_changed": "水位变化",
+    "irrigation_gear_changed": "灌溉变化",
+    "water_consumed": "家庭用水",
+    "module_error": "模块异常",
+    # 日常行动 / 采集
+    "agent_action_taken": "日常行动",
+    "agent_error": "行动异常",
+    "gather_success": "采集收获",
+    "gather_fail": "采集未果",
+    "gather_injury": "采集受伤",
+    "weave_success": "织布成布",
+    "weave_fail": "织布未成",
+    # 健康 / 生老病死
+    "health_recovered": "健康恢复",
+    "cold_exposure": "严寒受冻",
+    "agent_incapacitated": "无法行动",
+    "agent_aged": "年龄",
+    "agent_born": "出生",
+    "agent_married": "婚配",
+    "courtship_offer": "求亲",
+    "agent_died": "去世",
+    "birth_skipped": "生育顺延",
+    "birth_asset_transfer": "新生儿分产",
+    # 家庭
+    "household_member_transferred": "成员迁户",
+    "marriage_assets_transferred": "婚姻财物",
+    "household_merged": "合户",
+    "household_split": "分家",
+    "household_head_changed": "更换户主",
+    "household_dissolved": "家庭消亡",
+    "household_work_nodes_changed": "田块调整",
+    "agent_work_node_changed": "劳作点变更",
+    "agent_migrated": "迁徙",
+    "agent_relocated": "迁居",
+    "migration_completed": "迁徙完成",
+    "household_moved": "举家迁移",
+    # 继承 / 债务 / 交涉
+    "inheritance_executed": "继承",
+    "inheritance_escheated": "无主归公",
+    "debt_formed": "举债",
+    "debt_collected": "催收收回",
+    "debt_repaid": "偿还欠债",
+    "debt_defaulted": "债务违约",
+    "debt_transferred": "债务继承",
+    "debt_written_off": "债务核销",
+    "debt_forgiven": "债务豁免",
+    "debt_collection_attempt": "催收未果",
+    "debt_deferred": "债务延期",
+    "conflict_started": "债务交涉",
+    "conflict_negotiation_round": "交涉轮次",
+    "conflict_resolved": "交涉和解",
+    "conflict_broken": "交涉破裂",
+    # 集市 / 社交
+    "trade_executed": "集市交易",
+    "market_day_summary": "集市日",
+    "acquaintance_changed": "相识变化",
+    "impression_formed": "印象形成",
+    "impression_changed": "印象改变",
+}
+
+
+def event_type_label(event_type: Any) -> str:
+    """事件类型的界面中文名；未知类型原样展示，空类型显示「未知」。"""
+    text = str(event_type or "")
+    return EVENT_TYPE_LABELS.get(text, text or "未知")
+
+
 _WORK_ACTIONS = {"farm", "harvest", "collect_water", "hunt", "fish", "gather", "weave"}
 _ECONOMY_ACTIONS = {"eat", "harvest", "borrow_grain", "trade", "buy", "sell"}
 # 活动区间聚合：同一活动两次出现间隔 <= 该 tick 数则合并为一段（约一周）
@@ -212,7 +284,8 @@ def _load_fixture(path: Path) -> list[dict[str, Any]]:
 
 @lru_cache(maxsize=1)
 def world_config():
-    return load_config(WORLD_ID)
+    # 绝对定位仓库内 config/worlds，使 GUI 从任意工作目录启动都能加载配置
+    return load_config(WORLD_ID, config_root=str(REPO_ROOT / "config" / "worlds"))
 
 
 def location_names(cfg=None) -> dict[str, str]:
@@ -440,7 +513,7 @@ def group_events(
             household = households[0] if households else ""
             key = (tick, event_type, person, household)
             subject = person or household or "世界"
-            label = f"{calendar_label(tick, cfg)} · {event_type} · {subject}"
+            label = f"{calendar_label(tick, cfg)} · {event_type_label(event_type)} · {subject}"
         else:
             raise ValueError(f"未知时间粒度：{granularity}")
         group_key = key if granularity == "cluster" else str(key)
@@ -714,6 +787,58 @@ def household_profile(events: list[dict[str, Any]], household_id: str) -> Househ
         profile.work_node = str(payload.get("work_node", profile.work_node) or "")
     profile.members = members
     return profile
+
+
+@dataclass
+class PopulationState:
+    """存活人数计数：基数 + 基数之后的出生 - 死亡。
+
+    出生事件携带 population_after 时重定基（该值已含本次出生），可自愈漏数；
+    base 为 None 表示人口未知（名册缺失且尚未见过 population_after）。
+    """
+
+    base: Optional[int] = None
+    births: int = 0
+    deaths: int = 0
+    total_deaths: int = 0  # 开天辟地以来累计死亡，重定基不清零
+
+    @property
+    def alive(self) -> Optional[int]:
+        return None if self.base is None else max(0, self.base + self.births - self.deaths)
+
+
+def initial_population(cfg=None) -> Optional[int]:
+    """开局人口：agents.yaml 名册（agents 列表）长度。"""
+    cfg = cfg or world_config()
+    roster = getattr(getattr(cfg, "agents", None), "agents", None)
+    return len(roster) if roster else None
+
+
+def update_population(state: PopulationState, events: Iterable[dict[str, Any]]) -> None:
+    """按事件顺序并入出生/死亡，更新存活计数（增量追加路径复用）。"""
+    for event in events:
+        event_type = str(event.get("event_type", ""))
+        if event_type == "agent_born":
+            payload = event.get("payload")
+            population = payload.get("population_after") if isinstance(payload, dict) else None
+            if isinstance(population, int) and not isinstance(population, bool):
+                state.base = population
+                state.births = 0
+                state.deaths = 0
+            else:
+                state.births += 1
+        elif event_type == "agent_died":
+            state.deaths += 1
+            state.total_deaths += 1
+
+
+def scan_population(
+    events: list[dict[str, Any]], initial: Optional[int] = None
+) -> PopulationState:
+    """一次扫描构建存活计数；initial 通常传 initial_population(cfg)。"""
+    state = PopulationState(base=initial)
+    update_population(state, events)
+    return state
 
 
 def unique_values(events: list[dict[str, Any]], extractor) -> list[str]:
