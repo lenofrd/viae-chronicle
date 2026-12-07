@@ -6,6 +6,8 @@ fixture 驱动：临时目录内生成小型 GeoTIFF / GeoPackage 与 manifest�
 """
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
+
 import hashlib
 import json
 import struct
@@ -208,6 +210,28 @@ def test_loads_frozen_assets_into_readonly_views(tmp_path: Path) -> None:
         assert layer.values.flags.writeable is False
     assert view.vectors["rivers"].feature_count == 1
     assert view.vectors["rivers"].bounds == (1000.0, 1940.0, 1040.0, 1980.0)
+
+
+def test_readonly_view_is_deeply_immutable(tmp_path: Path) -> None:
+    """2026-11-30 修复：字段不可替换、容器不可增删、数组只读且返回副本。"""
+    view = _load(tmp_path)
+    dem = view.rasters["dem"]
+
+    with pytest.raises(FrozenInstanceError):
+        dem.nodata = 0.0  # type: ignore[misc]
+
+    snapshot = dem.values
+    with pytest.raises(ValueError):
+        snapshot[0, 0] = 1.0
+    with pytest.raises(ValueError):
+        view.rasters["worldcover"].values[0, 0] = 0
+
+    with pytest.raises(TypeError):
+        view.rasters["evil"] = dem  # type: ignore[index]
+    with pytest.raises(AttributeError):
+        view.rasters.clear()  # type: ignore[attr-defined]
+    with pytest.raises(TypeError):
+        view.vectors["rivers"].attributes["name"] = ("x",)  # type: ignore[index]
 
 
 def test_nodata_is_preserved_and_never_treated_as_zero(tmp_path: Path) -> None:

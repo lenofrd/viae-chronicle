@@ -21,8 +21,10 @@
 - 未冻结/未接入的资产（SoilGrids 250 m、CHELSA 900 m）在视图里显式
   报告，不静默丢弃。
 
-只读：图层数组 ``flags.writeable=False``；矢量几何以 WKB 字节元组暴露；
-源文件只读打开（不修改、不复制 GIS 管线）。
+只读：三层记录均冻结（字段不可替换）；栅格内部数组置 ``writeable=False``，
+对外 ``values`` 返回只读副本；``rasters`` / ``vectors`` / 矢量 ``attributes``
+用 ``MappingProxyType`` 包裹（不可增删）；矢量几何以 WKB 字节元组暴露；
+源文件只读打开（不修改、不复制 GIS 管线）。注意：这是防误用契约，不是安全沙箱。
 """
 from __future__ import annotations
 
@@ -30,6 +32,7 @@ import math
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Mapping
 
 from vale.config.schema.environment_seed import EnvironmentSeedConfig, SeedAsset
@@ -66,23 +69,35 @@ class SeedLoadError(Exception):
 
 @dataclass(frozen=True)
 class RasterLayer:
-    """单个栅格资产的只读视图（保留源值，不填充、不重解释 NoData）。"""
+    """单个栅格资产的只读视图（保留源值，不填充、不重解释 NoData）。
+
+    只读口径（2026-11-30 修复）：冻结字段、内部数组构造时即置
+    ``writeable=False``；对外 ``values`` 每次返回**只读副本**，
+    改写副本不影响视图，视图字段亦不可替换。
+    """
 
     asset_id: str
     dtype: str
     nodata: float | None
-    values: np.ndarray
+    _values: np.ndarray
     nodata_count: int
+
+    @property
+    def values(self) -> np.ndarray:
+        """只读快照（副本）；修改返回值不会污染视图内数据。"""
+        snapshot = self._values.copy()
+        snapshot.flags.writeable = False
+        return snapshot
 
     def value(self, row: int, col: int) -> float | int:
         """原始像元值；越界显式报错，NoData 原样返回（是否缺失由调用方按语义判定）。"""
-        height, width = self.values.shape
+        height, width = self._values.shape
         if not (0 <= row < height and 0 <= col < width):
             raise ValueError(
                 f"像元越界：资产 {self.asset_id} 为 {height} 行 × {width} 列，"
                 f"请求 (row={row}, col={col})"
             )
-        return self.values[row, col]
+        return self._values[row, col]
 
     def is_nodata(self, row: int, col: int) -> bool:
         """是否等于资产自身声明的 NoData（无声明恒 False；类别资产的 0 不代表缺失）。"""
@@ -219,7 +234,7 @@ def _load_raster(path: Path, frozen: SeedAsset, seed: EnvironmentSeedConfig) -> 
         asset_id=frozen.asset_id,
         dtype=frozen.dtype or str(values.dtype),
         nodata=frozen.nodata,
-        values=values,
+        _values=values,
         nodata_count=nodata_count,
     )
 
@@ -309,7 +324,7 @@ def _load_vector(path: Path, frozen: SeedAsset, seed: EnvironmentSeedConfig) -> 
         feature_count=int(info["features"]),
         bounds=tuple(round(v, 2) for v in bounds),
         fields=fields,
-        attributes=attributes,
+        attributes=MappingProxyType(attributes),
         geometries=tuple(bytes(blob) for blob in geometries),
     )
 
@@ -439,8 +454,8 @@ def load_environment_seed(
         manifest_path=report.manifest_path,
         grid_spec=grid_spec,
         grid=grid,
-        rasters=rasters,
-        vectors=vectors,
+        rasters=MappingProxyType(rasters),
+        vectors=MappingProxyType(vectors),
         mask_cell_count=mask_cell_count,
         watershed_cell_count=watershed_cell_count,
         watershed_area_km2=watershed_area,

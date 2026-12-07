@@ -258,6 +258,13 @@ P2（Environment Seed Loader）已落地：真实数据包加载验收通过，�
   （合法值 CORE/FIELD/RESOURCE/WATER/MOUNTAIN/OVERFLOW，非法即报错）；
   `settlement.GEO_SECTOR_OVERRIDES` 目前把 `mountain_shrine` 标为
   `MOUNTAIN`，软参考也改用山地贴合度。
+- **只读与游标修复**（2026-11-30）：`RasterLayer` / `VectorLayer` /
+  `EnvironmentSeedView` 冻结字段，`rasters` / `vectors` / 矢量 `attributes`
+  用 `MappingProxyType`，`RasterLayer.values` 返回只读副本（改副本不污染视图）；
+  georef 游标键改为「偏好键 + 扇区」（与候选列表身份同源），回退链去重，
+  避免覆盖节点与同偏好类型节点各自重扫同一数组。门禁见
+  `test_p2_seed_loader.py::test_readonly_view_is_deeply_immutable` 与
+  `test_p3_georef.py` 的游标身份/回退链用例。
 - **真实包验收**（seed 20261118，`.check/accept_p3_georef.py`）：86 个节点
   全部落位、无重复、全部在 `sim_extent_mask` 内、间距达标；扇区分布
   CORE 47 / FIELD 24 / WATER 7 / RESOURCE 5 / MOUNTAIN 3，**回退 0**；

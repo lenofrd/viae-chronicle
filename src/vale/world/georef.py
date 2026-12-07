@@ -43,6 +43,7 @@ _SECTOR_BY_TYPE: dict[str, str] = {
     "water": "WATER",
     "mountain": "MOUNTAIN",
 }
+
 _FALLBACK_ORDER = ("OVERFLOW", "CORE", "FIELD", "RESOURCE", "WATER")
 _ALLOWED_SECTORS = {"CORE", "FIELD", "RESOURCE", "WATER", "MOUNTAIN", "OVERFLOW"}
 # 分区覆盖时软参考所用的贴合度档（山神庙按山地偏好，而不是 social 的聚落偏好）。
@@ -53,6 +54,24 @@ _SECTOR_PREFERENCE = {
     "WATER": "water",
     "MOUNTAIN": "mountain",
 }
+
+
+def _cursor_key(preference: str, sequence: str) -> tuple[str, str]:
+    """游标身份 = 候选列表身份（偏好键 + 扇区名），不用节点类型。
+
+    ``geo_sector`` 覆盖时偏好键 ≠ 类型名；若用类型作游标键，同偏好但不同
+    类型的节点会各自从 0 重扫同一数组（2026-11-30 修复）。
+    """
+    return (preference, sequence)
+
+
+def _fallback_chain(primary: str) -> tuple[str, ...]:
+    """主选在前、回退按固定顺序且**不重复**（primary 可能本就在回退表内）。"""
+    chain = [primary]
+    for name in _FALLBACK_ORDER:
+        if name not in chain:
+            chain.append(name)
+    return tuple(chain)
 
 
 @dataclass(frozen=True)
@@ -204,11 +223,11 @@ def georeference_nodes(
     cursors: dict[tuple[str, str], dict[str, int]] = {}
     for node in sorted(nodes, key=lambda item: (item.type.value, item.id)):
         primary = _primary(node)
-        global_list, sector_lists = by_pref[_preference_key(node, primary)]
+        preference = _preference_key(node, primary)
+        global_list, sector_lists = by_pref[preference]
         picked = None
-        for sequence in (primary, *_FALLBACK_ORDER):
-            key = (node.type.value, sequence)
-            cursor = cursors.setdefault(key, {"i": 0})
+        for sequence in _fallback_chain(primary):
+            cursor = cursors.setdefault(_cursor_key(preference, sequence), {"i": 0})
             candidates = sector_lists[sequence]
             picked = _assign(candidates, cursor)
             if picked is not None:
@@ -217,7 +236,7 @@ def georeference_nodes(
                 sector_counts[sequence] = sector_counts.get(sequence, 0) + 1
                 break
         if picked is None:
-            cursor = cursors.setdefault((node.type.value, "GLOBAL"), {"i": 0})
+            cursor = cursors.setdefault(_cursor_key(preference, "GLOBAL"), {"i": 0})
             picked = _assign(global_list, cursor)
             if picked is None:
                 raise ValueError(

@@ -13,7 +13,13 @@ import pytest
 from tests.test_p2_seed_loader import PROJ
 from vale.config.schema.spatial_units import NodeType, SpatialNode
 from vale.core.grid_space import CellValidity, GridSpace, GridSpec
-from vale.world.georef import GeorefParams, _score, georeference_nodes
+from vale.world.georef import (
+    GeorefParams,
+    _cursor_key,
+    _fallback_chain,
+    _score,
+    georeference_nodes,
+)
 from vale.world.xigu import XiguGenerationConfig, generate_xigu_town
 
 WIDTH, HEIGHT = 40, 30
@@ -152,6 +158,40 @@ def test_illegal_geo_sector_is_rejected() -> None:
     ]
     with pytest.raises(ValueError, match="geo_sector"):
         georeference_nodes(_view(), ANCHOR, nodes)
+
+
+def test_cursor_identity_follows_candidate_list_not_node_type() -> None:
+    """2026-11-30 修复：游标键 = 偏好键 + 扇区；覆盖节点不与会类型的游标串用。"""
+    assert _cursor_key("residential", "CORE") == ("residential", "CORE")
+    assert _cursor_key("mountain", "MOUNTAIN") != _cursor_key("social", "MOUNTAIN")
+
+
+def test_fallback_chain_is_unique_and_starts_with_primary() -> None:
+    for primary in ("RESOURCE", "CORE", "MOUNTAIN", "OVERFLOW", "WATER"):
+        chain = _fallback_chain(primary)
+        assert chain[0] == primary
+        assert len(chain) == len(set(chain))
+
+
+def test_shared_preference_node_types_consume_one_ordered_list() -> None:
+    """同偏好、不同类型（geo_sector 覆盖）共享候选全序：确定性且不重复。"""
+    nodes = [
+        SpatialNode(id="home_01", name="住宅一", type=NodeType.RESIDENTIAL),
+        SpatialNode(
+            id="hall", name="祠堂", type=NodeType.SOCIAL,
+            attributes={"geo_sector": "CORE"},
+        ),
+        SpatialNode(id="home_02", name="住宅二", type=NodeType.RESIDENTIAL),
+    ]
+    view = _view()
+    first = georeference_nodes(view, ANCHOR, nodes)
+    second = georeference_nodes(view, ANCHOR, nodes)
+    assert first.mapping.model_dump() == second.mapping.model_dump()
+
+    cells = [view.grid.locate(item.x, item.y) for item in first.mapping.nodes]
+    coords = [(cell.row, cell.col) for cell in cells if cell is not None]
+    assert len(coords) == 3
+    assert len(coords) == len(set(coords))
 
 
 def test_anchor_outside_grid_is_rejected() -> None:
