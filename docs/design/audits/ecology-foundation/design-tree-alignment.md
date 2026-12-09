@@ -36,7 +36,7 @@ PHASE_PROJECTION（6）当前无注册模块。profile：`full_modules`（全部
 | 主题 | 现状 |
 |---|---|
 | 植被 | 资源池（柴薪/草药/硬木）封顶再生（`EcologyModule`）+ **E3 斑块动态**（`VegetationModule`：生物量生长/枯落/呼吸/退化恢复/演替/扩散，`EnvironmentState.vegetation_patches`；采集压力接口留 E4/人文，分解与河段留 E5/E4） |
-| 动物 | 仅鱼/猎物池（`WildlifeState.pools`）；`WildlifeQuery.populations` 返回池目录快照；无个体/种群/行为 |
+| 动物 | 仅鱼/猎物池（`WildlifeState.pools`）；`WildlifeQuery.populations` 返回池目录快照；无个体/种群/行为。**E4 短设计已交付待裁决**（[wildlife/02](../../systems/wildlife/02-animal-population-and-behavior.md)：聚合种群+年龄组、能量收支、跨域摄食契约） |
 | 田块生态 | `fields.py`：长势/动态地力/静态地力 + 灾害冲减，经 `EcologicalImpact` 路由（2026-11-21 裁决落地） |
 | 水文 | `hydrology.py`：水井类水源库存/再生/抽取结算；河段水位仅 `water_level_ratio` 一个标量 |
 | 分解/营养/食物网 | **无任何代码** |
@@ -73,7 +73,7 @@ PHASE_PROJECTION（6）当前无注册模块。profile：`full_modules`（全部
 | NE/04 地形 | 矛/规 | `terrain.py` 仅静态引导；滑坡风险/山路状态无演化，滑坡由场景注入 |
 | NE/05 土壤田地 | 部 | 长势/动态地力/静态地力有；生长阶段/虫害/独立土壤湿度无 |
 | NE/06 植被 | 部 | 池再生 + E3 斑块动态（生物量/退化恢复/演替/扩散）；采集压力、分解、河段未实现；状态标注已回写（2026-12-07） |
-| NE/07 动物 | 部+错位 | 仅鱼/猎物池；种群/承载/迁徙/行为全未实现且**未标注** |
+| NE/07 动物 | 部+错位 | 仅鱼/猎物池；种群/承载/迁徙/行为未实现；E4 短设计已交付待裁决 |
 | NE/08 灾害 | 部+矛 | 文档称累积触发；实际山洪/滑坡/野遇为场景概率注入，仅旱走累积 |
 | NE/09 动力学 | 规 | 文档自注未实现 |
 | NE/10 状态记录 | 矛 | 称各子系统独立快照/查询；实际集中 core+contracts+observability |
