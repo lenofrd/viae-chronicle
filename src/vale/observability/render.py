@@ -840,6 +840,96 @@ def _render_cold_exposure(payload: dict) -> tuple[str, bool]:
     return text, degraded
 
 
+_VEGETATION_TYPE_NAMES = {
+    "bare": "裸地",
+    "herb": "草本",
+    "shrub": "灌木",
+    "conifer": "针叶林",
+    "broadleaf": "阔叶林",
+}
+_DEGRADATION_NAMES = {
+    "normal": "正常",
+    "mild": "轻度退化",
+    "severe": "重度退化",
+    "exhausted": "耗尽",
+}
+
+
+def _render_vegetation_patch_initialized(payload: dict) -> tuple[str, bool]:
+    patch_id = payload.get("patch_id")
+    ctype = payload.get("community_type")
+    biomass = payload.get("biomass")
+    area_px = payload.get("area_px")
+    if not patch_id or not ctype or biomass is None or area_px is None:
+        return "植被斑块初始化（数据缺失）", True
+    return (
+        f"植被斑块[{patch_id}]就绪：{_VEGETATION_TYPE_NAMES.get(str(ctype), ctype)}，"
+        f"生物量 {float(biomass):g} kg，{int(area_px)} 像元",
+        False,
+    )
+
+
+def _render_vegetation_grown(payload: dict) -> tuple[str, bool]:
+    patch_id = payload.get("patch_id")
+    amount = payload.get("amount")
+    after = payload.get("stock_after")
+    if not patch_id or amount is None or after is None:
+        return "植被生长（数据缺失）", True
+    return f"植被[{patch_id}]生长 {float(amount):g} kg（存量 {float(after):g} kg）", False
+
+
+def _render_vegetation_litter_fallen(payload: dict) -> tuple[str, bool]:
+    patch_id = payload.get("patch_id")
+    litter = payload.get("litter_amount")
+    resp = payload.get("respiration_amount")
+    after = payload.get("biomass_after")
+    if not patch_id or litter is None or resp is None or after is None:
+        return "植被枯落（数据缺失）", True
+    return (
+        f"植被[{patch_id}]枯落 {float(litter):g} kg、呼吸 {float(resp):g} kg"
+        f"（存量 {float(after):g} kg）",
+        False,
+    )
+
+
+def _render_vegetation_degradation(payload: dict, verb: str) -> tuple[str, bool]:
+    patch_id = payload.get("patch_id")
+    from_state = payload.get("from")
+    to_state = payload.get("to")
+    if not patch_id or not from_state or not to_state:
+        return f"植被{verb}（数据缺失）", True
+    return (
+        f"植被[{patch_id}]{verb}：{_DEGRADATION_NAMES.get(str(from_state), from_state)}"
+        f" → {_DEGRADATION_NAMES.get(str(to_state), to_state)}",
+        False,
+    )
+
+
+def _render_vegetation_succession(payload: dict) -> tuple[str, bool]:
+    patch_id = payload.get("patch_id")
+    from_type = payload.get("from_type")
+    to_type = payload.get("to_type")
+    cause = payload.get("cause")
+    if not patch_id or not from_type or not to_type:
+        return "植被演替（数据缺失）", True
+    reason = "持续积累" if cause == "sustained" else ("衰退" if cause == "decline" else cause)
+    return (
+        f"植被[{patch_id}]演替（{reason}）："
+        f"{_VEGETATION_TYPE_NAMES.get(str(from_type), from_type)} → "
+        f"{_VEGETATION_TYPE_NAMES.get(str(to_type), to_type)}",
+        False,
+    )
+
+
+def _render_vegetation_colonized(payload: dict) -> tuple[str, bool]:
+    source = payload.get("source_patch")
+    target = payload.get("target_patch")
+    amount = payload.get("amount")
+    if not source or not target or amount is None:
+        return "植被定殖（数据缺失）", True
+    return f"植被[{source}]向[{target}]扩散定殖 {float(amount):g} kg", False
+
+
 def render_event(evt: dict, names: Optional[dict[str, str]] = None) -> RenderResult:
     """渲染单条事件为一行中文摘要。永不抛出。"""
     if evt.get("_payload_broken"):
@@ -994,6 +1084,27 @@ def render_event(evt: dict, names: Optional[dict[str, str]] = None) -> RenderRes
         elif event_type == "cold_exposure":
             text, degraded = _render_cold_exposure(payload)
             reason = "missing_cold_field" if degraded else None
+        elif event_type == "vegetation_patch_initialized":
+            text, degraded = _render_vegetation_patch_initialized(payload)
+            reason = "missing_vegetation_field" if degraded else None
+        elif event_type == "vegetation_grown":
+            text, degraded = _render_vegetation_grown(payload)
+            reason = "missing_vegetation_field" if degraded else None
+        elif event_type == "vegetation_litter_fallen":
+            text, degraded = _render_vegetation_litter_fallen(payload)
+            reason = "missing_vegetation_field" if degraded else None
+        elif event_type == "vegetation_degraded":
+            text, degraded = _render_vegetation_degradation(payload, "退化")
+            reason = "missing_vegetation_field" if degraded else None
+        elif event_type == "vegetation_recovered":
+            text, degraded = _render_vegetation_degradation(payload, "恢复")
+            reason = "missing_vegetation_field" if degraded else None
+        elif event_type == "vegetation_succession":
+            text, degraded = _render_vegetation_succession(payload)
+            reason = "missing_vegetation_field" if degraded else None
+        elif event_type == "vegetation_colonized":
+            text, degraded = _render_vegetation_colonized(payload)
+            reason = "missing_vegetation_field" if degraded else None
         elif event_type == "agent_aged":
             text, degraded = _render_agent_aged(payload)
             reason = "missing_life_field" if degraded else None

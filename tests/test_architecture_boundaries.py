@@ -58,6 +58,9 @@ STATE_OWNERS: dict[str, set[str]] = {
     "field_growth": {"domains.environment.fields"},
     "fertility_factor": {"domains.environment.fields"},
     "soil_quality": {"domains.environment.fields"},
+    # E3 植被斑块动态：唯一所有者 domains.environment.vegetation（生长/枯落/
+    # 退化恢复/演替/扩散）；EcologyModule 池机制不变。
+    "vegetation_patches": {"domains.environment.vegetation"},
     # 季节劳力簿记：人文劳动管理（2026-11-21 裁决由 EnvironmentState 迁入 HumanState）。
     "field_season_labor": {"domains.society.agents.actions"},
     # 静态生成副本（P4 世界生成分段）：地形栅格由环境域从生成结果引导。
@@ -96,7 +99,7 @@ STATE_OWNERS: dict[str, set[str]] = {
 ENVIRONMENT_FIELDS = {
     "climate", "terrain_cells", "water_level_ratio", "irrigation_gear",
     "ecological_resources", "water_sources", "field_growth",
-    "fertility_factor", "soil_quality",
+    "fertility_factor", "soil_quality", "vegetation_patches",
 }
 HUMAN_FIELDS = {
     "agents", "households", "field_season_labor", "land_parcels", "buildings",

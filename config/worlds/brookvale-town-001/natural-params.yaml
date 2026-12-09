@@ -101,3 +101,107 @@ climate_evolution:
   transition_length_ticks: null
   max_delta_per_tick: null
   weather_trend_window: null
+
+# E3 植被动态（docs/design/systems/environment/02-ecology-profile-and-vegetation.md §7）
+# 首轮建议值逐项 [调参]，待白名单拍板；类别→群落类型为结构映射（方案 A）。
+vegetation:
+  types:                       # 类型表（群落类型 → 生长/承载/演替/繁殖）
+    bare:
+      base_growth_per_day: 0.0005       # [调参] 裸地近无初级生产
+      max_biomass_per_m2: 0.1           # [调参]
+      initial_biomass_per_m2: 0.02      # [调参] 数值白名单（禁 Seed 推测值）
+      succession_up_threshold_ratio: 0.5      # [调参][临时值] 上迁阈值：按平衡生物量比标定，保证 2 年窗口内可观察
+      succession_up_sustained_ticks: 30
+      succession_down_threshold_ratio: 0.0
+      maturity_ratio: 0.5
+      seed_output_coefficient: 0.001
+    herb:
+      base_growth_per_day: 0.012        # [调参]
+      max_biomass_per_m2: 0.6           # [调参]
+      initial_biomass_per_m2: 0.25      # [调参]
+      succession_up_threshold_ratio: 0.55     # [调参][临时值] 平衡比 ≈0.62，阈值须低于平衡比才可上迁
+      succession_up_sustained_ticks: 30
+      succession_down_threshold_ratio: 0.10   # 下迁即时；0.10×0.6=0.06 ≤ 裸地承载 0.1
+      maturity_ratio: 0.5
+      seed_output_coefficient: 0.0008
+    shrub:
+      base_growth_per_day: 0.010        # [调参]
+      max_biomass_per_m2: 2.5           # [调参]
+      initial_biomass_per_m2: 0.9       # [调参]
+      succession_up_threshold_ratio: 0.35     # [调参][临时值] 平衡比 ≈0.39
+      succession_up_sustained_ticks: 60
+      succession_down_threshold_ratio: 0.20   # 0.20×2.5=0.5 ≤ 草本承载 0.6
+      maturity_ratio: 0.5
+      seed_output_coefficient: 0.0005
+    conifer:
+      base_growth_per_day: 0.008        # [调参]
+      max_biomass_per_m2: 12.0          # [调参]
+      initial_biomass_per_m2: 3.5       # [调参]
+      succession_up_threshold_ratio: 1.0     # 链顶：无上迁
+      succession_up_sustained_ticks: 1
+      succession_down_threshold_ratio: 0.10  # 0.10×12=1.2 ≤ 灌木承载 2.5
+      maturity_ratio: 0.6
+      seed_output_coefficient: 0.0002
+    broadleaf:
+      base_growth_per_day: 0.009        # [调参]
+      max_biomass_per_m2: 15.0          # [调参]
+      initial_biomass_per_m2: 3.0       # [调参]
+      succession_up_threshold_ratio: 1.0     # 链顶：无上迁
+      succession_up_sustained_ticks: 1
+      succession_down_threshold_ratio: 0.10  # 0.10×15=1.5 ≤ 灌木承载 2.5
+      maturity_ratio: 0.6
+      seed_output_coefficient: 0.0002
+  temperature:                 # 分段线性温度响应（min 0 → optimal 1 → max 0）
+    min_c: 0.0                   # [调参]
+    optimal_c: 22.0              # [调参]
+    max_c: 38.0                  # [调参]
+  season_weight:               # [调参] 季节权重（冬季近乎休眠）
+    spring: 1.0
+    summer: 1.2
+    autumn: 0.8
+    winter: 0.15
+  water_factor_by_gear:        # [调参] 灌溉档（水位比例派生）→ 水分因子
+    abundant: 1.0
+    low: 0.85
+    scarce: 0.65
+    dry: 0.4
+  stress_factor_by_drought:    # [调参] 旱情态 → 胁迫因子（生长抑制）
+    none: 1.0
+    watch: 0.9
+    warning: 0.7
+    crisis: 0.4
+  soil:                        # [调参] soil_fertility(0–1) → 线性因子区间
+    min_factor: 0.45
+    max_factor: 0.75
+  litter_rate:                 # 按类型枯落率（/日）；草本周转快、森林百分年级
+    bare: 0.0
+    herb: 0.004
+    shrub: 0.002
+    conifer: 0.0008
+    broadleaf: 0.001
+  respiration_rate:            # 按类型呼吸损耗率（/日）
+    bare: 0.0
+    herb: 0.002
+    shrub: 0.001
+    conifer: 0.0004
+    broadleaf: 0.0005
+  pressure:                    # 环境胁迫压力累积与退化/恢复阈值（§3.4）
+    normal_threshold: 0.55       # [调参] 低于此生长因子即累积压力
+    accumulation_rate: 0.05      # [调参]
+    decay_rate: 0.10             # [调参]
+    mild_threshold: 2.0          # [调参]
+    severe_threshold: 6.0        # [调参]
+    recovery_lag_ticks: 90       # [调参] 恢复需连续缓解 90 tick（慢于即时退化）
+  forest_anchor_default: broadleaf   # 非森林出身斑块上迁的森林类型（不随机切换）
+  aggregation:                 # Seed WorldCover → 斑块聚合（§5.2，装配期一次性）
+    worldcover_map:            # ESA WorldCover 码 → 群落类型（结构映射）
+      10: herb
+      20: shrub
+      30: conifer
+      40: broadleaf
+      60: bare
+    ignored_classes: [50, 80]   # 建成区 / 水体：显式排除（其他类别启动即报错）
+    min_pixels: 500             # [调参] 最小像元数过滤 → 实测 49 斑块（目标 20–60）
+    max_patches: 60             # [调参] 斑块数上限（超出保留最大者）
+    connectivity: 4             # 连通域邻接
+    adjacency: 8                # 斑块间邻接定义

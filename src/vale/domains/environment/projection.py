@@ -15,7 +15,11 @@ from __future__ import annotations
 from vale.core.pools import ResourcePoolState
 from vale.core.replay import ProjectionBase
 from vale.domains.environment.resources import owns_resource_type
-from vale.domains.environment.state import WaterSourceState
+from vale.domains.environment.state import (
+    DegradationState,
+    VegetationPatchState,
+    WaterSourceState,
+)
 
 
 class EnvironmentProjection(ProjectionBase):
@@ -93,3 +97,75 @@ class EnvironmentProjection(ProjectionBase):
     def _on_irrigation_gear_changed(self, payload: dict, tick: int) -> None:
         if payload.get("to"):
             self.state.environment.irrigation_gear = str(payload["to"])
+
+    # -- E3：植被斑块（七类事件；有状态语义的全部投影）--------------------- #
+    def _vegetation_patch(self, patch_id) -> VegetationPatchState | None:
+        if not patch_id:
+            return None
+        return self.state.environment.vegetation_patches.get(patch_id)
+
+    def _on_vegetation_patch_initialized(self, payload: dict, tick: int) -> None:
+        try:
+            patch = VegetationPatchState(**payload)
+        except (TypeError, ValueError):
+            return False
+        self.state.environment.vegetation_patches[patch.patch_id] = patch
+
+    def _on_vegetation_grown(self, payload: dict, tick: int) -> None:
+        patch = self._vegetation_patch(payload.get("patch_id"))
+        if patch is None or payload.get("stock_after") is None:
+            return False
+        patch.biomass = max(0.0, round(float(payload["stock_after"]), 6))
+        if payload.get("cover") is not None:
+            patch.cover = max(0.0, min(1.0, float(payload["cover"])))
+
+    def _on_vegetation_litter_fallen(self, payload: dict, tick: int) -> None:
+        patch = self._vegetation_patch(payload.get("patch_id"))
+        if patch is None:
+            return False
+        if payload.get("biomass_after") is not None:
+            patch.biomass = max(0.0, round(float(payload["biomass_after"]), 6))
+        if payload.get("litter_after") is not None:
+            patch.litter = max(0.0, round(float(payload["litter_after"]), 6))
+        if payload.get("cover") is not None:
+            patch.cover = max(0.0, min(1.0, float(payload["cover"])))
+
+    def _set_degradation(self, payload: dict) -> None:
+        patch = self._vegetation_patch(payload.get("patch_id"))
+        to_state = payload.get("to")
+        if patch is None or not to_state:
+            return False
+        patch.degradation_state = DegradationState(str(to_state))
+
+    def _on_vegetation_degraded(self, payload: dict, tick: int) -> None:
+        self._set_degradation(payload)
+
+    def _on_vegetation_recovered(self, payload: dict, tick: int) -> None:
+        self._set_degradation(payload)
+
+    def _on_vegetation_succession(self, payload: dict, tick: int) -> None:
+        patch = self._vegetation_patch(payload.get("patch_id"))
+        to_type = payload.get("to_type")
+        if patch is None or not to_type:
+            return False
+        patch.community_type = str(to_type)
+        if payload.get("biomass") is not None:
+            patch.biomass = max(0.0, round(float(payload["biomass"]), 6))
+        if payload.get("cover") is not None:
+            patch.cover = max(0.0, min(1.0, float(payload["cover"])))
+
+    def _on_vegetation_colonized(self, payload: dict, tick: int) -> None:
+        source = self._vegetation_patch(payload.get("source_patch"))
+        target = self._vegetation_patch(payload.get("target_patch"))
+        if payload.get("source_biomass_after") is not None:
+            if source is None:
+                return False
+            source.biomass = max(0.0, round(float(payload["source_biomass_after"]), 6))
+            if payload.get("source_cover_after") is not None:
+                source.cover = max(0.0, min(1.0, float(payload["source_cover_after"])))
+        if payload.get("target_biomass_after") is not None:
+            if target is None:
+                return False
+            target.biomass = max(0.0, round(float(payload["target_biomass_after"]), 6))
+            if payload.get("target_cover_after") is not None:
+                target.cover = max(0.0, min(1.0, float(payload["target_cover_after"])))

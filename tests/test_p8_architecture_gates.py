@@ -240,3 +240,46 @@ def test_gate_14_lod_kernel_does_not_touch_domain_state() -> None:
         assert token not in text, f"LOD 内核触碰领域状态：{token}"
     for token in ("vale.config", "vale.domains", "finalize("):
         assert token not in text, f"LOD 内核越界依赖：{token}"
+
+
+# ---------------------------------------------------------------------------
+# 五、E3 增补门禁（15）：ecology profile 零 society 导入（ADR 010 §2.4）
+# ---------------------------------------------------------------------------
+
+
+def test_gate_15_ecology_profile_has_no_society_import() -> None:
+    """15. ``ecology_modules`` 模块闭包（含传递）不得导入 ``vale.domains.society``。
+
+    组合根 ``core.state``（WorldState = 三域容器拼装）按 gate 13 既有豁免
+    视为叶节点，不展开；其余任何路径出现 society 导入即失败。
+    """
+    from vale.world.assembly import ecology_modules
+
+    modules = ecology_modules(20261118)
+    names = {module.name for module in modules}
+    assert names == {"climate", "ecology", "wildlife"}, (
+        f"无 vegetation 配置时 ecology profile 应为 Climate+Ecology+Wildlife，实际 {names}"
+    )
+
+    roots = {
+        "domains.environment.climate",
+        "domains.environment.resources",
+        "domains.wildlife.wildlife",
+        "domains.environment.vegetation",
+    }
+    graph: dict[str, set[str]] = {}
+    for importer, imported in internal_import_edges():
+        graph.setdefault(importer, set()).add(imported)
+
+    seen: set[str] = set(roots)
+    stack = list(roots)
+    while stack:
+        node = stack.pop()
+        if node in CORE_DOMAIN_IMPORT_EXEMPTIONS:  # 组合根豁免：叶节点，不展开
+            continue
+        for nxt in graph.get(node, ()):
+            if nxt not in seen:
+                seen.add(nxt)
+                stack.append(nxt)
+    offenders = sorted(module for module in seen if module.startswith("domains.society"))
+    assert offenders == [], f"ecology profile 导入闭包含 society 模块：{offenders}"

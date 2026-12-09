@@ -69,6 +69,29 @@ def viz_modules(seed: int) -> list[Module]:
     ]
 
 
+def ecology_modules(seed: int, config=None) -> list[Module]:
+    """生态独立运行档案（E3，02 文档 §2）：零 society 注册与导入（ADR 010 §2.4）。
+
+    模块清单 Climate → Ecology → Wildlife →（可选）Vegetation；调度顺序由
+    phase 声明决定（NATURAL 1 → ECOLOGY 2 → WILDLIFE 3），不新开 phase。
+    植被模块按配置注册：``natural_params.vegetation`` 缺节即不注册
+    （退化形态 Climate+Ecology+Wildlife，缺省能跑）；Wildlife 为 A 池占位
+    （现状模块原样进 profile，种群机制属 E4）。气候随机走独立 seeded Random
+    （与 full/base_town 同一契约：同 seed 一致事件流）。
+    """
+    modules: list[Module] = [
+        ClimateModule(rng=random.Random(seed)),
+        EcologyModule(),
+        WildlifeModule(),
+    ]
+    natural_params = getattr(getattr(config, "natural_params", None), "vegetation", None)
+    if natural_params is not None:
+        from vale.domains.environment.vegetation import VegetationModule
+
+        modules.append(VegetationModule())
+    return modules
+
+
 def lod_module(config) -> Module | None:
     """按配置构造 LOD 内核模块（E2）；无 ``lod`` 节返回 None（既有行为零变化）。"""
     lod = getattr(getattr(config, "world", None), "lod", None)
@@ -113,6 +136,26 @@ def build_world(config, event_log: EventLog, *, modules: list[Module]) -> World:
     from vale.world.seed_mapping import build_environment_mapping
 
     build_environment_mapping(config, world)
+    # E3（02 文档 §5.2）：植被斑块目录装配期一次性转换（结构来自 Seed + 数值白名单）。
+    # 仅当注册了植被模块且配置了 vegetation 参数时接线；此后 Environment 独立演化，
+    # Seed 不再参与状态。缺 seed 配置或转换失败均在此失败关闭（启动即报错）。
+    if any(getattr(module, "name", None) == "vegetation" for module in modules):
+        vegetation_params = getattr(
+            getattr(config, "natural_params", None), "vegetation", None
+        )
+        if vegetation_params is None:
+            raise ValueError(
+                "已注册 vegetation 模块但 natural_params 缺少 vegetation 节（坏配置，启动即报错）"
+            )
+        if seed is None:
+            raise ValueError(
+                "vegetation 模块需要 environment_seed 配置（初始状态来源 A：结构来自 Seed）"
+            )
+        from vale.world.vegetation_seed import build_vegetation_catalog
+
+        world.vegetation_catalog = build_vegetation_catalog(
+            world.environment_seed_source.get(), vegetation_params
+        )
     # World 默认严格：此处显式校验缺依赖/重名/依赖环/缺 phase，不等首个 tick。
     resolve_order(world.modules)
     return world

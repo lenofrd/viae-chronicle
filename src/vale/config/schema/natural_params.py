@@ -194,6 +194,173 @@ class WaterSupplyParams(BaseModel):
     )
 
 
+# --------------------------------------------------------------------------
+# E3 植被动态（02-ecology-profile-and-vegetation.md §7 白名单）
+# --------------------------------------------------------------------------
+class VegetationTypeParams(BaseModel):
+    """单群落类型的数值参数（全量为白名单键，首轮值逐项拍板）。
+
+    机制（02 文档 §3）：growth = base_growth_per_day × 各因子 × 承载余量；
+    演替上迁需 biomass/capacity 连续 ``succession_up_sustained_ticks`` tick
+    高于 ``succession_up_threshold_ratio``，下迁即时判定（恢复慢于退化）。
+    litter/respiration 为按类型的日损耗率（kg/kg/日）——类型间周转率相差
+    1–2 个数量级（草本年周转、森林百分年级），全局标量无法同时满足
+    「森林稳定」与「草本演替」，故按类型表实现（键名沿用文档口径）。
+    """
+
+    base_growth_per_day: float = Field(..., gt=0, description="满因子日生长率（kg/m²/日）")
+    max_biomass_per_m2: float = Field(..., gt=0, description="承载上限（kg/m²）")
+    initial_biomass_per_m2: float = Field(
+        ..., ge=0, description="初始生物量（kg/m²，数值白名单；禁用 Seed 推测值）"
+    )
+    succession_up_threshold_ratio: float = Field(..., gt=0, le=1, description="上迁阈值（占承载比）")
+    succession_up_sustained_ticks: int = Field(..., ge=1, description="上迁需连续达标 tick 数")
+    succession_down_threshold_ratio: float = Field(..., ge=0, le=1, description="下迁阈值（占承载比，即时判定）")
+    maturity_ratio: float = Field(..., ge=0, le=1, description="繁殖成熟阈值（占承载比）")
+    seed_output_coefficient: float = Field(..., ge=0, description="产种系数（kg 种子/kg 生物量/日）")
+
+    @model_validator(mode="after")
+    def _check_thresholds(self) -> "VegetationTypeParams":
+        if self.initial_biomass_per_m2 > self.max_biomass_per_m2:
+            raise ValueError("initial_biomass_per_m2 不得超过 max_biomass_per_m2")
+        if self.succession_down_threshold_ratio >= self.succession_up_threshold_ratio:
+            raise ValueError("succession_down_threshold_ratio 必须小于 succession_up_threshold_ratio（滞回）")
+        return self
+
+
+class VegetationTemperatureParams(BaseModel):
+    """温度响应区间（分段线性：min 处 0，optimal 处 1，max 处 0）。"""
+
+    min_c: float = Field(..., description="生长下限温度（°C）")
+    optimal_c: float = Field(..., description="最适温度（°C）")
+    max_c: float = Field(..., description="生长上限温度（°C）")
+
+    @model_validator(mode="after")
+    def _check_order(self) -> "VegetationTemperatureParams":
+        if not (self.min_c < self.optimal_c < self.max_c):
+            raise ValueError("temperature 必须满足 min_c < optimal_c < max_c")
+        return self
+
+
+class VegetationSoilParams(BaseModel):
+    """土壤线性映射：soil_fertility(0–1) → 因子 [min_factor, max_factor]。"""
+
+    min_factor: float = Field(..., gt=0, le=1)
+    max_factor: float = Field(..., gt=0, le=1)
+
+    @model_validator(mode="after")
+    def _check_order(self) -> "VegetationSoilParams":
+        if self.min_factor > self.max_factor:
+            raise ValueError("soil.min_factor 不得大于 soil.max_factor")
+        return self
+
+
+class VegetationPressureParams(BaseModel):
+    """环境胁迫压力累积与退化/恢复阈值（02 文档 §3.4）。
+
+    压力驱动 = 气候因子（含季节）× 水位因子 × 旱情因子；低于 normal_threshold
+    时按差额累积，否则按 decay_rate 衰减。mild/severe 即时迁移（退化可即时判定），
+    恢复需连续 recovery_lag_ticks tick 处于正常带（恢复慢于退化）。
+    """
+
+    normal_threshold: float = Field(..., gt=0, le=1, description="正常带下界（低于即累积压力）")
+    accumulation_rate: float = Field(..., gt=0, description="压力累积速率（单位差额/日）")
+    decay_rate: float = Field(..., gt=0, description="压力衰减速率（/日）")
+    mild_threshold: float = Field(..., gt=0, description="轻度退化压力阈值")
+    severe_threshold: float = Field(..., gt=0, description="重度退化压力阈值")
+    recovery_lag_ticks: int = Field(..., ge=1, description="恢复需连续缓解的 tick 数")
+
+    @model_validator(mode="after")
+    def _check_order(self) -> "VegetationPressureParams":
+        if self.mild_threshold >= self.severe_threshold:
+            raise ValueError("pressure.mild_threshold 必须小于 severe_threshold")
+        return self
+
+
+class VegetationAggregationParams(BaseModel):
+    """Seed WorldCover → 斑块聚合参数（02 文档 §5.2，装配期一次性）。
+
+    worldcover_map 为类别白名单（ESA WorldCover 码 → 群落类型）；
+    ignored_classes 为显式排除类别（建成区/水体等非植被）；mask 内出现
+    两表之外的类别即启动报错（失败关闭，不静默丢弃）。
+    """
+
+    worldcover_map: dict[int, str] = Field(..., min_length=1, description="类别 → 群落类型映射")
+    ignored_classes: list[int] = Field(default_factory=list, description="显式排除的类别码")
+    min_pixels: int = Field(..., ge=1, description="最小像元数过滤")
+    max_patches: int = Field(..., ge=1, description="斑块数上限（超出保留最大者）")
+    connectivity: int = Field(..., description="连通域邻接（4/8）")
+    adjacency: int = Field(..., description="斑块间邻接定义（4/8）")
+
+    @model_validator(mode="after")
+    def _check_values(self) -> "VegetationAggregationParams":
+        if self.connectivity not in (4, 8):
+            raise ValueError("aggregation.connectivity 只支持 4 或 8")
+        if self.adjacency not in (4, 8):
+            raise ValueError("aggregation.adjacency 只支持 4 或 8")
+        overlap = set(self.worldcover_map) & set(self.ignored_classes)
+        if overlap:
+            raise ValueError(f"aggregation.worldcover_map 与 ignored_classes 不得重叠：{sorted(overlap)}")
+        return self
+
+
+class VegetationParams(BaseModel):
+    """植被动态参数根（02 文档 §7 五组键：类型表/因子曲线/演替/枯落/聚合）。
+
+    litter_rate / respiration_rate 为按类型的日损耗率表（见 VegetationTypeParams
+    说明）；演替链为 裸地→草本→灌木→森林（森林类型由斑块初始 WorldCover 类
+    锚定，非森林出身经 forest_anchor_default 锚定，不随机切换）。
+    """
+
+    types: dict[str, VegetationTypeParams] = Field(..., min_length=1, description="群落类型表")
+    temperature: VegetationTemperatureParams
+    season_weight: dict[str, float] = Field(..., description="季节权重（四季）")
+    water_factor_by_gear: dict[str, float] = Field(..., description="水位档 → 水分因子")
+    stress_factor_by_drought: dict[str, float] = Field(..., description="旱情态 → 胁迫因子")
+    soil: VegetationSoilParams
+    litter_rate: dict[str, float] = Field(..., description="按类型枯落率（/日）")
+    respiration_rate: dict[str, float] = Field(..., description="按类型呼吸损耗率（/日）")
+    pressure: VegetationPressureParams
+    forest_anchor_default: str = Field(..., description="非森林出身斑块的上迁森林类型")
+    aggregation: VegetationAggregationParams
+
+    @model_validator(mode="after")
+    def _check_tables(self) -> "VegetationParams":
+        seasons = {s.value for s in Season}
+        if set(self.season_weight) != seasons:
+            raise ValueError(f"vegetation.season_weight 必须恰好覆盖四季 {sorted(seasons)}")
+        for season, weight in self.season_weight.items():
+            if weight <= 0:
+                raise ValueError(f"vegetation.season_weight[{season}] 必须为正")
+        gears = {g.value for g in IrrigationGear}
+        if set(self.water_factor_by_gear) != gears:
+            raise ValueError(f"vegetation.water_factor_by_gear 必须恰好覆盖四档 {sorted(gears)}")
+        for gear, factor in self.water_factor_by_gear.items():
+            if not (0 < factor <= 1):
+                raise ValueError(f"vegetation.water_factor_by_gear[{gear}] 必须落在 (0, 1]")
+        droughts = {d.value for d in DroughtState}
+        if set(self.stress_factor_by_drought) != droughts:
+            raise ValueError(f"vegetation.stress_factor_by_drought 必须恰好覆盖四态 {sorted(droughts)}")
+        for state, factor in self.stress_factor_by_drought.items():
+            if not (0 < factor <= 1):
+                raise ValueError(f"vegetation.stress_factor_by_drought[{state}] 必须落在 (0, 1]")
+        if self.forest_anchor_default not in self.types:
+            raise ValueError("vegetation.forest_anchor_default 必须出现在 types 表中")
+        for field_name in ("litter_rate", "respiration_rate"):
+            table = getattr(self, field_name)
+            if set(table) != set(self.types):
+                raise ValueError(f"vegetation.{field_name} 的键必须与 types 表完全一致")
+            for community_type, rate in table.items():
+                if rate < 0:
+                    raise ValueError(f"vegetation.{field_name}[{community_type}] 不得为负")
+        unmapped = set(self.aggregation.worldcover_map.values()) - set(self.types)
+        if unmapped:
+            raise ValueError(
+                f"aggregation.worldcover_map 引用了 types 表外的群落类型：{sorted(unmapped)}"
+            )
+        return self
+
+
 class NaturalConfig(BaseModel):
     climate_initial: ClimateInitialState
     hydrology_initial: HydrologyInitialState = Field(default_factory=HydrologyInitialState)
@@ -203,3 +370,6 @@ class NaturalConfig(BaseModel):
     water_supply: dict[str, WaterSupplyParams] = Field(
         default_factory=lambda: {"well": WaterSupplyParams()}
     )
+    # E3 植被动态：无该节 → 植被模块不注册（ecology profile 退化为
+    # Climate+Ecology+Wildlife，缺省能跑）；坏值由上面的校验器启动即报错。
+    vegetation: Optional[VegetationParams] = None

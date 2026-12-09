@@ -13,12 +13,13 @@
 |---|---|---|---|---|
 | `domains/environment/climate.py` | climate | 1 NATURAL | — | 季节/天气/温度/降水、水位与灌溉档演化、旱情累积 |
 | `domains/environment/resources.py` | ecology | 2 ECOLOGY | climate | 植被类资源池引导/封顶再生（`core/pools.py` 共享机制） |
+| `domains/environment/vegetation.py` | vegetation | 2 ECOLOGY | climate, ecology | E3 植被斑块动态（生物量生长/枯落/退化恢复/演替/扩散，七类 `vegetation_*` 事件） |
 | `domains/wildlife/wildlife.py` | wildlife | 3 WILDLIFE | climate | 鱼/猎物池引导/再生/捕获结算 |
 | `domains/society/agents/module.py` | agents | 4 SOCIETY | climate, ecology | 人物日结算总调度（拆分自 4390 行 `agents.py`，mixin 归口） |
 | `domains/society/economy.py` | tenancy_economy | 4 SOCIETY | — | 租约、实物借贷、交易、共享仓储、服务队列 |
 | `world/scenarios/xigu/events.py` | xigu_events | 5 IMPACT | agents, ecology | 溪古场景冲击（洪涝/旱/滑坡/野遇/谣言等） |
 
-PHASE_PROJECTION（6）当前无注册模块。profile：`full_modules`（全部六模块）、`base_town_modules`（climate+ecology+agents）、`viz_modules`（同 base_town）；**无 ecology-only profile**（E3 待建）。
+PHASE_PROJECTION（6）当前无注册模块。profile：`full_modules`（全部六模块）、`base_town_modules`（climate+ecology+agents）、`viz_modules`（同 base_town）、**`ecology_modules`（E3 已建：climate+ecology+wildlife，配置 `vegetation` 节时加 vegetation；零 society 注册/导入，gate 15 门禁）**。
 
 ### 1.2 状态所有权与依赖
 
@@ -34,7 +35,7 @@ PHASE_PROJECTION（6）当前无注册模块。profile：`full_modules`（全部
 
 | 主题 | 现状 |
 |---|---|
-| 植被 | 仅资源池（柴薪/草药/硬木）封顶再生；`world/nature.py` 生成含**静态**植被/栖息地描述（P4 裁决：动态留后续）；无生物量/繁殖/演替/退化 |
+| 植被 | 资源池（柴薪/草药/硬木）封顶再生（`EcologyModule`）+ **E3 斑块动态**（`VegetationModule`：生物量生长/枯落/呼吸/退化恢复/演替/扩散，`EnvironmentState.vegetation_patches`；采集压力接口留 E4/人文，分解与河段留 E5/E4） |
 | 动物 | 仅鱼/猎物池（`WildlifeState.pools`）；`WildlifeQuery.populations` 返回池目录快照；无个体/种群/行为 |
 | 田块生态 | `fields.py`：长势/动态地力/静态地力 + 灾害冲减，经 `EcologicalImpact` 路由（2026-11-21 裁决落地） |
 | 水文 | `hydrology.py`：水井类水源库存/再生/抽取结算；河段水位仅 `water_level_ratio` 一个标量 |
@@ -71,7 +72,7 @@ PHASE_PROJECTION（6）当前无注册模块。profile：`full_modules`（全部
 | NE/03 水文 | 部 | 水源库存+补水（P3a）；河段/流速/淤积/可渡性未实现 |
 | NE/04 地形 | 矛/规 | `terrain.py` 仅静态引导；滑坡风险/山路状态无演化，滑坡由场景注入 |
 | NE/05 土壤田地 | 部 | 长势/动态地力/静态地力有；生长阶段/虫害/独立土壤湿度无 |
-| NE/06 植被 | 部 | 仅池再生；覆盖度/群落/退化未实现且**未标注** |
+| NE/06 植被 | 部 | 池再生 + E3 斑块动态（生物量/退化恢复/演替/扩散）；采集压力、分解、河段未实现；状态标注已回写（2026-12-07） |
 | NE/07 动物 | 部+错位 | 仅鱼/猎物池；种群/承载/迁徙/行为全未实现且**未标注** |
 | NE/08 灾害 | 部+矛 | 文档称累积触发；实际山洪/滑坡/野遇为场景概率注入，仅旱走累积 |
 | NE/09 动力学 | 规 | 文档自注未实现 |

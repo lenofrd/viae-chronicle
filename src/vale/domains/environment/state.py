@@ -2,12 +2,40 @@
 
 from __future__ import annotations
 
+from enum import Enum
 from typing import Optional
 
 from pydantic import BaseModel, Field
 
 from vale.core.pools import ResourcePoolState
 from vale.core.snapshots import ClimateSnapshot
+
+
+class DegradationState(str, Enum):
+    """植被斑块退化状态（06-vegetation regeneration.md §4.4）。"""
+
+    NORMAL = "normal"
+    MILD = "mild"
+    SEVERE = "severe"
+    EXHAUSTED = "exhausted"
+
+
+class VegetationPatchState(BaseModel):
+    """植被斑块状态（E3，02 文档 §3.1）。
+
+    patch 是聚合若干 30 m 像元的群落单元（非 SpatialNode、非每像元实体）；
+    biomass 为全机制唯一计价物（kg），cover 为 biomass/capacity 派生量。
+    neighbors 为装配期冻结的邻接表（结构字段，运行期只读）。
+    """
+
+    patch_id: str
+    community_type: str
+    biomass: float = Field(..., ge=0)
+    cover: float = Field(..., ge=0, le=1)
+    degradation_state: DegradationState = DegradationState.NORMAL
+    litter: float = Field(..., ge=0)
+    area_px: int = Field(..., gt=0)
+    neighbors: tuple[str, ...] = Field(default_factory=tuple)
 
 
 class TerrainCellState(BaseModel):
@@ -61,3 +89,6 @@ class EnvironmentState(BaseModel):
     fertility_factor: dict[str, float] = Field(default_factory=dict)
     # 静态地力：node_id -> 地形生成值，不参与产量（留给未来的地力平衡任务）。
     soil_quality: dict[str, float] = Field(default_factory=dict)
+    # 植被斑块（E3）：patch_id -> 斑块状态；唯一所有者 domains.environment.vegetation
+    # （EcologyModule 池机制零改动，斑块为对等新机制并行运行，ADR 010 §2.3）。
+    vegetation_patches: dict[str, VegetationPatchState] = Field(default_factory=dict)

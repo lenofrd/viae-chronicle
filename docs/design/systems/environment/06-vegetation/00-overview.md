@@ -1,6 +1,8 @@
 ﻿# 植被与采集子系统总览
 
-> **能力状态**（E1 审计 2026-11-22）：**部分实现**——仅植被类资源池再生（`EcologyModule`）；覆盖度、群落、退化恢复未实现（动态植被为生态阶段 E3 主题，文中状态变量表按**规划**读）。 逐项依据见[设计树对齐审计](../../../audits/ecology-foundation/design-tree-alignment.md)。
+> **能力状态**（E3 落地 2026-12-07）：**部分实现**——植被类资源池再生（`EcologyModule`）+ **植被斑块动态**（`VegetationModule`：生物量生长/枯落/呼吸/退化恢复/演替/扩散，事件前缀 `vegetation_*`，落地口径见 [02-ecology-profile-and-vegetation.md](../02-ecology-profile-and-vegetation.md) §3/§6/§10）；采集压力接口留 E4/人文，分解与河段留 E5/E4。下文 §3–§5 的变量表与事件清单为**规划口径**，与已落地字段/事件的差异以 02 文档为准。逐项依据见[设计树对齐审计](../../../audits/ecology-foundation/design-tree-alignment.md)。
+>
+> **E3 落地注记**：状态单元为**聚合斑块**（`EnvironmentState.vegetation_patches`，非资源点、非每像元实体）；字段 `patch_id/community_type/biomass/cover/degradation_state/litter/area_px/neighbors`；事件 `vegetation_patch_initialized / grown / litter_fallen / degraded / recovered / succession / colonized`。初始结构来自 Seed WorldCover（方案 A），数值来自 `natural-params.yaml` 的 `vegetation` 白名单；此后独立演化，采集/分解不计入本轮。
 
 ## 1. 目的
 定义山林分区、植被状态、草药与柴薪资源如何随季节、降水、采集压力、人类活动变化，以及资源退化如何反过来影响地形稳定、水土保持、人物生计。

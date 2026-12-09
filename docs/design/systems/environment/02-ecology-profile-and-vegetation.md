@@ -1,6 +1,6 @@
 # E3 短设计：ecology 独立运行档案与植被动态（Environment 侧）
 
-> **能力状态**：**已裁决（2026-12-07），待实现**——本档为 E3 开工前短设计；老板对 §9 七项**全按建议**裁决（台账 2026-12-07），实现按 §10 落点清单开工。P3 方向已落地（2026-11-30 第三轮：生成器输出节点坐标、Seed 仅作参考数据库），2026-11-28 裁决「E3 只并行骨架、数值层等 P3 方向落地」的暂缓条件已解除，本档覆盖骨架与数值层两部分的实现口径。
+> **能力状态**：**已实现（2026-12-07），待验收**——§9 七项已裁决、按 §10 落点清单实现完成，落地与偏差见 §11；验收口径见 §8（`.check/accept_e3_ecology_profile.py`，seed 20261118、720 tick）。
 > 依据：ADR 010 §2.3（生态双域所有权、资源池过渡）、§2.4（人文排除）、§2.5（生态完整性与记账边界）；ADR 011 §2.3（Cell≠SpatialNode）、§2.4（多分辨率原生语义、规则 4「不得把 WorldCover 类别直接当生物量」）、§2.7（地点身份）、§3 P3（Environment 动态模型）；任务书 §三 E3 及 2026-11-25 修订注记（P3 衔接三项须一并裁决）；[wildlife/01](../wildlife/01-xigu-ecology-seed-integration.md)（EX-0 消费映射与证据等级铁律）；[06-vegetation/](06-vegetation/00-overview.md)（既有植被规划，本档将其落为 E3 实现口径）；[kernel/lod/00-overview](../kernel/lod/00-overview.md)（E2 域适配 deferred 归 E3/E4）。
 > 编号说明：本文件与 [01-xigu-environment-seed-integration.md](01-xigu-environment-seed-integration.md) 同属**阶段计划文档**，编号独立于子系统目录（02-climate…08-hazards）；子系统设计落在 06-vegetation/ 树，本档裁决后其状态标注随之回写。
 
@@ -175,3 +175,16 @@
 | 门禁 | `tests/test_p8_architecture_gates.py`（gate 15） |
 | 专项测试 | `tests/` 下新增植被专项测试（暂名 `test_e3_vegetation`） |
 | 文档回写 | 06-vegetation/ 状态标注、`docs/design/audits/ecology-foundation/` 状态所有权表与依赖图（任务书 E3 第 6 项）、README |
+
+## 11. 落地注记（2026-12-07，实现轮）
+
+按 §10 落点清单实现完成，落地口径与偏差如下：
+
+- **模块**：`domains/environment/vegetation.py`（`name="vegetation"`、`PHASE_ECOLOGY`、`depends_on=["climate","ecology"]`）；`assembly.ecology_modules(seed, config)` 按 `natural_params.vegetation` 有无决定是否注册植被模块（核心三模块恒在，零 society 注册/导入）。
+- **状态**：`EnvironmentState.vegetation_patches`（`VegetationPatchState` 含 `patch_id/community_type/biomass/cover/degradation_state/litter/area_px/neighbors`）。**偏差**：`neighbors` 作为装配期冻结的邻接表存于状态（只读结构字段），便于回放与确定性扩散，不另建目录文件。
+- **数值**：`natural-params.yaml` 新增 `vegetation` 节（五组键，首轮值逐项 `[调参]` 待拍板）；schema 在 `src/vale/config/schema/natural_params.py`。**偏差**：`litter_rate` / `respiration_rate` 实现为**按类型**表（文档 §7 只列键名）——草本周转与森林百分年级差 1–2 个数量级，单一全局标量无法同时满足「森林稳定、草本演替」；文档已把 §7 键组注释为按类型。**标定说明**：上迁阈值按各类型平衡生物量比（生长−枯落/呼吸平衡点）标定（`[调参][临时值]`）——首轮 0.75 时平衡比约 0.62/0.39，演替永不触发；调为 0.55/0.35 后 720 tick 实测演替 28 次，仍待老板逐项拍板。
+- **转换器**：`world/vegetation_seed.py`（`build_vegetation_catalog`，装配期一次性；类别映射 / 连通域聚合 / 最小像元过滤 / 斑块上限 / 邻接冻结），环境域不导入；实测 `min_pixels=500` → 49 斑块（目标 20–60）。斑块身份 `veg-{初始WorldCover类:03d}-{扫描序:03d}`，初始类即森林演替锚。
+- **事件**：七类按 §6 落地；`vegetation_grown` 额外携带 `cover`（派生量入事件以支持纯事件回放），`vegetation_colonized` 额外携带 `source_cover_after/target_cover_after`；`vegetation_litter_fallen` 不另记 `biomass_before`（`biomass_after + litter_amount + respiration_amount` 可逆）。
+- **LOD**：斑块经 `LodManager.register(domain="environment", subject_id=patch_id)` 登记；三档同行为，coarse 降频 deferred（E6 前）。
+- **测试**：`tests/test_e3_vegetation.py`（9 项）、gate 15（`tests/test_p8_architecture_gates.py`）、验收脚本 `.check/accept_e3_ecology_profile.py`（seed 20261118、720 tick，含二次运行一致性与 `rebuild_state` 对账）。
+- **未落地（显式登记）**：采集压力接口（E4/人文）、分解与营养循环（E5）、河段水生植被（E4/E5）、coarse 降频与转换守恒对账（E6 前）、池 ↔ 斑块映射（人文回归/E4 裁决）。

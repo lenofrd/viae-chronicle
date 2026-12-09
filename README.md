@@ -28,6 +28,7 @@ src/vale/              模拟核心
   domains/             领域层（ADR 009）
     environment/       环境域：state 状态模型、climate 气候、hydrology 水文库存、
                        terrain 地形栅格、fields 田块生态、resources 植被类资源池、
+                       vegetation 植被斑块动态（E3：生长/枯落/退化恢复/演替/扩散）、
                        projection 环境事件投影
     wildlife/          动物域：state 状态模型、wildlife 鱼/猎物存量池（个体与种群留待后续）、
                        projection 动物事件投影
@@ -46,6 +47,7 @@ src/vale/              模拟核心
                        与 nature/settlement 分段、seed_contract 外部 Seed 静态契约校验、
                        seed_loader Environment Seed 只读加载（ADR 011 P2，GDAL 依赖仅在
                        此边界）、seed_mapping 节点↔Cell 显式登记（P3）、
+                       vegetation_seed WorldCover→植被斑块目录转换（E3）、
                        georef 生成器输出节点坐标（类型分区 + 软参考）
   world/scenarios/xigu/ 溪古镇场景独有逻辑（xigu_events 季节性灾害/村落事件），不进通用领域
   observability/       只读观察层（事件查询、文本渲染、导出、CLI viewer）
@@ -99,6 +101,7 @@ python scripts/run_xigu.py 360        # 按种子生成西谷镇并跑 360 天�
 - 本阶段（Ecology Foundation · EX-0，Xigu 生态数据契约冻结）：接入生态/群落数据线 Xigu Ecology Seed v1（7 CSV + 1 SQLite，GitHub Release `ecology-seed-v1.0`）。`world.yaml` 新增可选 `ecology_seed` 节冻结契约（包身份四元组、manifest.json 自身哈希我方实测冻结、8 文件 size/sha256/rows、7 表行数契约）；`seed_contract.py` 扩展静态校验，SQLite↔CSV 做**全表逻辑等价**比对（逐表按单列主键匹配、全字段逻辑等价、行数三方一致；老板裁决否决抽样口径）；CLI 增 `--seed {environment|ecology|all}`（两线共用缓存根、包目录隔离）。E3–E5 运行时消费暂缓（裁决线），初始状态全 NULL 不以推测值填充。真实包验收通过（8 文件哈希复算、7 表 1394 行全表等价）；详见 `docs/design/systems/wildlife/01-xigu-ecology-seed-integration.md`。
 - 本阶段（Ecology Foundation · P1，Kernel GridSpace 最小闭环）：`src/vale/core/grid_space.py` 新增通用栅格空间机制——**GridSpec**（grid_id、完整 CRS、仿射 transform `[a,b,c,d,e,f]`、宽高、像元尺寸、NoData、version；北向上 + 方形像元校验，旋转网格首版**显式拒绝**）与 **CellRef**（身份 = grid_id + row + col，30/250/900 m 多分辨率网格身份独立）；坐标↔像元互转（半开边界约定、越界返回 None 不静默夹取、`validity` 三态区分越界 / Mask 外 / 有效）；四/八邻域与窗口查询（行主序确定性）；**GridBinding** 显式映射空间单元↔Cell 集合（河段覆盖、田块覆盖、聚落单像元引用；Cell 不是 SpatialNode、不复制第二套移动图，DistanceEdge / SpatialIndex 语义不变）。域中立静态检查并入架构闸第 13 条（core 无 `domains/` 导入、无 Xigu 仓库/文件依赖、无环境变量语义）；网格数值定义暂不入 config（P2 Loader 由冻结契约装配）。专项测试 `tests/test_p1_grid_space.py`（16 项）。
 - 本 PR（任务 P5–P8，分层架构收口）：领域层按 Environment / Wildlife / Human Society 拆包；`core/` 只留通用基础设施（含 Replay 引擎），`contracts/` 只路由请求，`world/assembly.py` 为唯一组装入口；调度按显式阶段 + `depends_on` 拓扑且默认严格（孤立夹具须显式声明例外）；可视化补 `EcologyModule`；`society/projection.py` 拆为人物/家庭/经济/土地治理四个投影（统一入口不变）；`scripts/check_schemas.py`、`check_docs_config.py` 实现真实检查，与 `tests/test_p8_architecture_gates.py` 十二条门禁共同验收；`main.py` 明确为独立气候演示入口。两年基线（seed 20261118，720 tick）逐字段 identical。
+- 本阶段（Ecology Foundation · E3，ecology 独立运行档案与植被动态）：`world/assembly.py` 新增 `ecology_modules(seed, config)`（Climate+Ecology+Wildlife，配置 `vegetation` 节时加 Vegetation；零 society 注册/导入，gate 15 门禁）；新增 `domains/environment/vegetation.py` 与 `EnvironmentState.vegetation_patches`——斑块级生物量生长（季节×温度×水位×土壤×旱情×承载余量）、枯落与呼吸显式损耗、环境胁迫退化/滞回恢复、生物量演替（森林类型由初始 WorldCover 类锚定）、确定性邻接扩散；`world/vegetation_seed.py` 装配期把 Seed WorldCover 聚合为斑块目录（结构来自 Seed、数值来自 `natural-params.yaml` `vegetation` 白名单，装配后 Seed 不参与状态）；七类 `vegetation_*` 事件接入渲染与回放投影。验收 `.check/accept_e3_ecology_profile.py`（seed 20261118、720 tick）：`agent_error`/`module_error` 0、49 斑块、四季生长、退化-恢复闭环、逐块守恒、同 seed 事件流一致、`rebuild_state` 对账通过。**首轮数值全部 `[调参]` 待白名单拍板**（上迁阈值按平衡生物量比标定，保证 2 年窗口内演替可观察）。
 - 已知问题（未解决）：① G1 家庭口粮承载力——长程仍有个别饿死（任务 29/30 后 5 种子 × 3600：饿死 5–7、存活 8–10），口粮承载力未做专项调平；② 弥留窗口（plan A 回滚后未修）；③ 田块封顶使成人约 47% 的休息与体力无关（G11，待老板定夺）；④ 体力上限、打分体力紧缺度除数仍为代码硬编码（G10，需单独立项；「1 动作/日」已由任务 29 的日内 TU 循环解除）；⑤ 部分还款自然流结构性低频（机制仅由单测覆盖）；⑥ 印象 P2 已接线但当前 8 种子 × 3600 中**零可观测差异**（defaulting 会话均已因前科走 full），且规则只升不降，不能减轻诉求；⑦ 少年分段与白名单为临时值；⑧ 水已用于烹饪/日耗，但未建模口渴健康惩罚与水存储上限；少年白名单不开放打水，纯儿童户缺水时无法炊事；⑨ 打猎因往返 TU 超工作窗不可达、贫民户无法耕作（任务 29 移动扣 TU 的副作用，需过夜/营地或距离调平）；⑩ 西谷镇长程承载力不足——单产 `base_yield=155`（**临时值**）下人口仍从峰值 53 回落到 t720 的 17，秋收产出只够约 52 人吃半年，第 2 年春荒崩塌后劳力不足以恢复；40 年门禁已恢复为 `test_forty_year_xigu_run_keeps_population_alive`（seed 20261118，断言终局人口 > 0），当前因 G1 以 **strict xfail** 登记，解 G1 后移除标记。
 - 下一阶段方向：阶段五收口（P2 验收与统一 PR）；G1 承载力提产与弥留窗口修复的取舍；G11 田块封顶；货币系统评估、派生系统前置（教育/地位）。
 - 协作者请看 [`docs/collab/PROGRESS.md`](docs/collab/PROGRESS.md)；最新内部状态以维护者提供的 STATUS 为准。
