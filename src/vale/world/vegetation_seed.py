@@ -128,14 +128,15 @@ def build_vegetation_catalog(view, params: VegetationParams) -> VegetationCatalo
         kept = kept[: agg.max_patches]
     kept.sort(key=lambda comp: comp[1])  # 恢复扫描序（首像元）
 
-    # 4) 斑块身份（扫描序）与像元归属表。
+    # 4) 斑块身份（扫描序）与像元归属表。类别随 spec 逐块携带，
+    #    不得依赖循环外遗留变量（否则所有斑块会被最后一个类别覆盖）。
     cell_patch: dict[tuple[int, int], str] = {}
-    specs: list[VegetationPatchSpec] = []
+    specs: list[tuple[str, int, str, int]] = []
     for seq, (cls, _start, cells) in enumerate(kept):
         patch_id = f"veg-{cls:03d}-{seq:03d}"
         for cell in cells:
             cell_patch[cell] = patch_id
-        specs.append((patch_id, cover_map[cls], len(cells)))
+        specs.append((patch_id, cls, cover_map[cls], len(cells)))
     # 邻接表（冻结；patch_id 升序去重）。
     adjacency: dict[str, set[str]] = {spec[0]: set() for spec in specs}
     adj = _NEIGHBORS_4 if agg.adjacency == 4 else _NEIGHBORS_8
@@ -147,14 +148,14 @@ def build_vegetation_catalog(view, params: VegetationParams) -> VegetationCatalo
                 adjacency[other].add(patch_id)
 
     patches: list[VegetationPatchSpec] = []
-    for patch_id, community_type, area_px in specs:
+    for patch_id, initial_class, community_type, area_px in specs:
         type_params = params.types[community_type]
         biomass = round(type_params.initial_biomass_per_m2 * area_px * _CELL_AREA_M2, 6)
         patches.append(
             VegetationPatchSpec(
                 patch_id=patch_id,
                 community_type=community_type,
-                initial_class=cls,
+                initial_class=initial_class,
                 biomass=biomass,
                 area_px=area_px,
                 neighbors=tuple(sorted(adjacency[patch_id])),

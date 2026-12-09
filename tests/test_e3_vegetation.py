@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from collections import defaultdict
 from pathlib import Path
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from pydantic import ValidationError
 
@@ -20,11 +22,14 @@ from vale.config.schema.natural_params import (
 from vale.core.config_loader import LoadedConfig, load_config
 from vale.core.event_log import EventLog
 from vale.core.scheduler import run_tick
-from vale.domains.environment.state import DegradationState
+from vale.core.state import WorldState
+from vale.domains.environment.state import DegradationState, TerrainCellState
 from vale.domains.environment.vegetation import VegetationModule
 from vale.observability.render import render_event
 from vale.world.assembly import build_world, ecology_modules
 from vale.world.replay import rebuild_state
+from vale.world.seed_loader import RasterLayer
+from vale.world.vegetation_seed import build_vegetation_catalog
 from vale.world.xigu import XiguGenerationConfig, generate_xigu_town
 
 SEED = 20261118
@@ -145,6 +150,76 @@ def test_exhausted_patch_is_explicit(seed_env) -> None:
     assert patch.cover == pytest.approx(0.0)
     degraded = _events(log, "vegetation_degraded")
     assert any(event["payload"]["to"] == DegradationState.EXHAUSTED.value for event in degraded)
+
+
+def test_multi_class_patches_keep_original_class_and_anchor() -> None:
+    """回归：多类别同时存在时，每个斑块保留自己的 WorldCover 类别与演替锚点。
+
+    曾出现缺陷：转换器第二循环复用上一个循环遗留的 ``cls``，使所有斑块的
+    ``initial_class`` 被最后一个连通域的类别覆盖（森林锚点随之全部错位）。
+    """
+    cover = np.zeros((4, 8), dtype="uint8")
+    mask = np.zeros((4, 8), dtype="uint8")
+    for col in (1, 2, 3):
+        mask[1, col] = 1
+        cover[1, col] = 10  # 草本：3 像元
+    for col in (1, 2):
+        mask[2, col] = 1
+        cover[2, col] = 30  # 针叶林：2 像元（扫描序第二）
+    for col in (1, 2):
+        mask[3, col] = 1
+        cover[3, col] = 20  # 灌木：2 像元（扫描序最后）
+    view = SimpleNamespace(
+        rasters={
+            "worldcover": RasterLayer(
+                "worldcover", "uint8", 0, cover, int((cover == 0).sum())
+            ),
+            "sim_extent_mask": RasterLayer(
+                "sim_extent_mask", "uint8", None, mask, int((mask == 0).sum())
+            ),
+        }
+    )
+    veg = _default_vegetation()
+    catalog = build_vegetation_catalog(view, veg)
+
+    by_id = {patch.patch_id: patch for patch in catalog.patches}
+    assert set(by_id) == {"veg-010-000", "veg-030-001", "veg-020-002"}
+    # 每个斑块保留自己的原始类别（不是循环遗留的最后一个类别）。
+    assert {pid: patch.initial_class for pid, patch in by_id.items()} == {
+        "veg-010-000": 10,
+        "veg-030-001": 30,
+        "veg-020-002": 20,
+    }
+    assert {pid: patch.community_type for pid, patch in by_id.items()} == {
+        "veg-010-000": "herb",
+        "veg-030-001": "conifer",
+        "veg-020-002": "shrub",
+    }
+    assert list(by_id["veg-010-000"].neighbors) == ["veg-030-001"]
+    assert set(by_id["veg-030-001"].neighbors) == {"veg-010-000", "veg-020-002"}
+
+    # 演替森林锚点按各斑块自身类别确定：针叶林斑块锚 conifer；
+    # 草本/灌木（非森林出身）取配置默认 forest_anchor_default。
+    state = WorldState()
+    state.environment.terrain_cells["t:0:0"] = TerrainCellState(
+        cell_id="t:0:0", x=0, y=0, terrain="flat", elevation=0.0,
+        slope=0.0, flood_risk=0.0, soil_fertility=0.5,
+    )
+    world = SimpleNamespace(
+        config=SimpleNamespace(natural_params=SimpleNamespace(vegetation=veg)),
+        state=state,
+        event_log=EventLog(":memory:"),
+        current_tick=1,
+        vegetation_catalog=catalog,
+    )
+    module = VegetationModule()
+    module.step(world)
+    assert module._forest_anchor == {
+        "veg-010-000": veg.forest_anchor_default,
+        "veg-030-001": "conifer",
+        "veg-020-002": veg.forest_anchor_default,
+    }
+    assert len(_events(world.event_log, "vegetation_patch_initialized")) == 3
 
 
 def test_ecology_profile_without_vegetation_config(seed_env) -> None:
