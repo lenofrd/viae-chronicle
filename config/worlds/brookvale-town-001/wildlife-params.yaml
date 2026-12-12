@@ -1,0 +1,146 @@
+# E4 鸟类种群参数（02 文档 §7 数值键清单）
+# 全部数值为 D 级假设首轮建议值 [调参]，逐项待老板拍板；结构（species_id、食性）
+# 来自 Seed，配置只提供数值。species_id 对齐 Ecology Seed v1 鸟类 taxa（EX-2）。
+# 单位：1 tick = 1 日；1 季 = 90 tick，全年 360 tick。
+
+species:
+  # 红尾伯劳：食虫/食肉（predator），夏侯鸟（春迁入、秋迁出）
+  TX_3S7BL:
+    intake_kg_per_day: 0.020          # [调参][D级假设] 成体日摄食 kg
+    juvenile_intake_ratio: 0.6        # [调参]
+    energy_per_kg: 40.0               # [调参] 每 kg 食物→单只能量比增量
+    basal_loss_per_day: 0.04          # [调参] 每日能量比基础损耗
+    maturity_ticks: 60                # [调参] 幼体成熟 tick
+    starvation_ticks: 12              # [调参] 能量归零后死亡阈值 tick
+    breeding_seasons: [spring, summer]
+    breeding_energy_threshold: 0.6    # [调参]
+    min_adults: 2
+    offspring_per_brood: 4            # [调参]
+    breeding_interval_ticks: 45       # [调参] 繁殖冷却（实现补充键，控爆增）
+    density_birth_decay: 0.5          # [调参]
+    mortality_rate_by_season:
+      spring: 0.0015                  # [调参] 日死亡率
+      summer: 0.0010
+      autumn: 0.0025
+      winter: 0.0035
+    juvenile_mortality_multiplier: 2.0  # [调参]
+    capacity_per_ha: 5.0              # [调参] 每公顷适宜栖息最大成体等量
+    migration_calendar: {spring: in, autumn: out}
+    migration_survival_ratio: 0.85    # [调参]
+
+  # 灰背伯劳：食虫/食肉（predator），留鸟
+  TX_6NWKS:
+    intake_kg_per_day: 0.020
+    juvenile_intake_ratio: 0.6
+    energy_per_kg: 40.0
+    basal_loss_per_day: 0.04
+    maturity_ticks: 60
+    starvation_ticks: 12
+    breeding_seasons: [spring, summer]
+    breeding_energy_threshold: 0.6
+    min_adults: 2
+    offspring_per_brood: 4
+    breeding_interval_ticks: 45
+    density_birth_decay: 0.5
+    mortality_rate_by_season:
+      spring: 0.0015
+      summer: 0.0010
+      autumn: 0.0025
+      winter: 0.0035
+    juvenile_mortality_multiplier: 2.0
+    capacity_per_ha: 5.0
+    # 留鸟：无 migration_calendar
+
+  # 麻雀：杂食（herbivore 取食种子/果实），留鸟
+  TX_4DXY4:
+    intake_kg_per_day: 0.010
+    juvenile_intake_ratio: 0.6
+    energy_per_kg: 45.0
+    basal_loss_per_day: 0.04
+    maturity_ticks: 50
+    starvation_ticks: 10
+    breeding_seasons: [spring, summer]
+    breeding_energy_threshold: 0.55
+    min_adults: 2
+    offspring_per_brood: 3
+    breeding_interval_ticks: 30
+    density_birth_decay: 0.5
+    mortality_rate_by_season:
+      spring: 0.0020
+      summer: 0.0015
+      autumn: 0.0030
+      winter: 0.0040
+    juvenile_mortality_multiplier: 2.0
+    capacity_per_ha: 50.0
+
+  # 金翅雀：食种子（granivore），留鸟
+  TX_5XWBX:
+    intake_kg_per_day: 0.010
+    juvenile_intake_ratio: 0.6
+    energy_per_kg: 45.0
+    basal_loss_per_day: 0.04
+    maturity_ticks: 50
+    starvation_ticks: 10
+    breeding_seasons: [spring, summer]
+    breeding_energy_threshold: 0.55
+    min_adults: 2
+    offspring_per_brood: 3
+    breeding_interval_ticks: 30
+    density_birth_decay: 0.5
+    mortality_rate_by_season:
+      spring: 0.0020
+      summer: 0.0015
+      autumn: 0.0030
+      winter: 0.0040
+    juvenile_mortality_multiplier: 2.0
+    capacity_per_ha: 40.0
+
+  # 雉鸡：杂食偏种子（herbivore），大体型留鸟
+  TX_4FWMN:
+    intake_kg_per_day: 0.100
+    juvenile_intake_ratio: 0.6
+    energy_per_kg: 30.0
+    basal_loss_per_day: 0.04
+    maturity_ticks: 80
+    starvation_ticks: 14
+    breeding_seasons: [spring, summer]
+    breeding_energy_threshold: 0.6
+    min_adults: 2
+    offspring_per_brood: 6
+    breeding_interval_ticks: 60
+    density_birth_decay: 0.5
+    mortality_rate_by_season:
+      spring: 0.0010
+      summer: 0.0008
+      autumn: 0.0020
+      winter: 0.0030
+    juvenile_mortality_multiplier: 2.0
+    capacity_per_ha: 2.0
+
+# 群落类型 → 栖息适宜度（键对齐 vegetation.types：bare/herb/shrub/conifer/broadleaf）
+habitat_suitability:
+  bare: 0.1        # [调参]
+  herb: 0.7
+  shrub: 0.8
+  conifer: 0.5
+  broadleaf: 0.7
+
+forage_seed_share: 0.3   # [调参] 植食鸟取食占斑块可食生物量的比例上限
+diffusion_energy_threshold: 0.3   # [调参]
+diffusion_cap_ratio: 0.8          # [调参] 承载占用超过该比例触发扩散压力
+
+# 最小捕食（伯劳→雀类）；雉鸡体型大不被捕食
+predation:
+  - {predator: TX_3S7BL, prey: TX_4DXY4, max_prey_per_tick: 1, energy_per_prey: 0.3}
+  - {predator: TX_3S7BL, prey: TX_5XWBX, max_prey_per_tick: 1, energy_per_prey: 0.3}
+  - {predator: TX_6NWKS, prey: TX_4DXY4, max_prey_per_tick: 1, energy_per_prey: 0.3}
+  - {predator: TX_6NWKS, prey: TX_5XWBX, max_prey_per_tick: 1, energy_per_prey: 0.3}
+
+# 初始密度（只/ha）与初始能量比（D 级假设，逐项拍板）
+initial_density_per_ha:
+  TX_3S7BL: 0.5    # [调参][D级假设]
+  TX_6NWKS: 0.5
+  TX_4DXY4: 5.0
+  TX_5XWBX: 4.0
+  TX_4FWMN: 0.2
+initial_energy_ratio: 0.7   # [调参][D级假设]

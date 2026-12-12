@@ -930,6 +930,105 @@ def _render_vegetation_colonized(payload: dict) -> tuple[str, bool]:
     return f"植被[{source}]向[{target}]扩散定殖 {float(amount):g} kg", False
 
 
+def _render_vegetation_foraged(payload: dict) -> tuple[str, bool]:
+    patch_id = payload.get("patch_id")
+    granted = payload.get("granted")
+    after = payload.get("stock_after")
+    sp = payload.get("species_id") or "?"
+    if not patch_id or granted is None or after is None:
+        return "植被被取食（数据缺失）", True
+    return (
+        f"植被[{patch_id}]被[{sp}]取食 {float(granted):g} kg"
+        f"（存量 {float(after):g} kg）",
+        False,
+    )
+
+
+def _render_wildlife_population_initialized(payload: dict) -> tuple[str, bool]:
+    uid = payload.get("unit_id") or payload.get("patch_id") or "?"
+    sp = payload.get("species_id") or "?"
+    adults = payload.get("adults")
+    if not uid or adults is None:
+        return "鸟类种群初始化（数据缺失）", True
+    return f"鸟类种群[{uid}]({sp})建立：成体 {int(adults)} 只", False
+
+
+def _render_wildlife_born(payload: dict) -> tuple[str, bool]:
+    sp = payload.get("species_id") or "?"
+    n = payload.get("count")
+    if n is None:
+        return "鸟类繁殖（数据缺失）", True
+    return f"鸟类[{sp}]繁殖 +{int(n)} 幼体", False
+
+
+def _render_wildlife_died(payload: dict) -> tuple[str, bool]:
+    sp = payload.get("species_id") or "?"
+    cause = payload.get("cause") or "?"
+    n = payload.get("count")
+    if n is None:
+        return "鸟类死亡（数据缺失）", True
+    return f"鸟类[{sp}]死亡 {int(n)} 只（{cause}）", False
+
+
+def _render_wildlife_fed(payload: dict) -> tuple[str, bool]:
+    sp = payload.get("species_id") or "?"
+    granted = payload.get("granted")
+    after = payload.get("energy_after")
+    if granted is None or after is None:
+        return "鸟类摄食（数据缺失）", True
+    return f"鸟类[{sp}]摄食 {float(granted):g} kg（能量 {float(after):.2f}）", False
+
+
+def _render_wildlife_matured(payload: dict) -> tuple[str, bool]:
+    sp = payload.get("species_id") or "?"
+    n = payload.get("count")
+    if n is None:
+        return "鸟类成熟（数据缺失）", True
+    return f"鸟类[{sp}]{int(n)} 只幼体成熟为成体", False
+
+
+def _render_wildlife_predated(payload: dict) -> tuple[str, bool]:
+    pred = payload.get("predator_species") or "?"
+    prey = payload.get("prey_species") or "?"
+    n = payload.get("count")
+    if n is None:
+        return "鸟类捕食（数据缺失）", True
+    return f"[{pred}]捕食[{prey}] {int(n)} 只", False
+
+
+def _render_wildlife_migrated(payload: dict) -> tuple[str, bool]:
+    sp = payload.get("species_id") or "?"
+    direction = payload.get("direction") or "?"
+    season = payload.get("season") or "?"
+    return f"鸟类[{sp}]{direction}迁（{season}）", False
+
+
+def _render_wildlife_activity_changed(payload: dict) -> tuple[str, bool]:
+    sp = payload.get("species_id") or "?"
+    frm = payload.get("from") or "?"
+    to = payload.get("to") or "?"
+    return f"鸟类[{sp}]活动状态 {frm} → {to}", False
+
+
+def _render_wildlife_diffused(payload: dict) -> tuple[str, bool]:
+    sp = payload.get("species_id") or "?"
+    src = payload.get("patch_id") or "?"
+    to = payload.get("to_patch") or "?"
+    n = payload.get("count")
+    if n is None:
+        return "鸟类扩散（数据缺失）", True
+    return f"鸟类[{sp}]从[{src}]扩散到[{to}] {int(n)} 只", False
+
+
+def _render_wildlife_consumed(payload: dict) -> tuple[str, bool]:
+    sp = payload.get("species_id") or "?"
+    after = payload.get("energy_after")
+    if after is None:
+        return "鸟类能量消耗（数据缺失）", True
+    stress = "（饮水胁迫）" if payload.get("water_stress") else ""
+    return f"鸟类[{sp}]消耗能量{stress}（余 {float(after):.2f}）", False
+
+
 def render_event(evt: dict, names: Optional[dict[str, str]] = None) -> RenderResult:
     """渲染单条事件为一行中文摘要。永不抛出。"""
     if evt.get("_payload_broken"):
@@ -1105,6 +1204,39 @@ def render_event(evt: dict, names: Optional[dict[str, str]] = None) -> RenderRes
         elif event_type == "vegetation_colonized":
             text, degraded = _render_vegetation_colonized(payload)
             reason = "missing_vegetation_field" if degraded else None
+        elif event_type == "vegetation_foraged":
+            text, degraded = _render_vegetation_foraged(payload)
+            reason = "missing_vegetation_field" if degraded else None
+        elif event_type == "wildlife_population_initialized":
+            text, degraded = _render_wildlife_population_initialized(payload)
+            reason = "missing_wildlife_field" if degraded else None
+        elif event_type == "wildlife_born":
+            text, degraded = _render_wildlife_born(payload)
+            reason = "missing_wildlife_field" if degraded else None
+        elif event_type == "wildlife_died":
+            text, degraded = _render_wildlife_died(payload)
+            reason = "missing_wildlife_field" if degraded else None
+        elif event_type == "wildlife_fed":
+            text, degraded = _render_wildlife_fed(payload)
+            reason = "missing_wildlife_field" if degraded else None
+        elif event_type == "wildlife_matured":
+            text, degraded = _render_wildlife_matured(payload)
+            reason = "missing_wildlife_field" if degraded else None
+        elif event_type == "wildlife_predated":
+            text, degraded = _render_wildlife_predated(payload)
+            reason = "missing_wildlife_field" if degraded else None
+        elif event_type == "wildlife_migrated":
+            text, degraded = _render_wildlife_migrated(payload)
+            reason = "missing_wildlife_field" if degraded else None
+        elif event_type == "wildlife_activity_changed":
+            text, degraded = _render_wildlife_activity_changed(payload)
+            reason = "missing_wildlife_field" if degraded else None
+        elif event_type == "wildlife_diffused":
+            text, degraded = _render_wildlife_diffused(payload)
+            reason = "missing_wildlife_field" if degraded else None
+        elif event_type == "wildlife_consumed":
+            text, degraded = _render_wildlife_consumed(payload)
+            reason = "missing_wildlife_field" if degraded else None
         elif event_type == "agent_aged":
             text, degraded = _render_agent_aged(payload)
             reason = "missing_life_field" if degraded else None

@@ -15,11 +15,12 @@
 | `domains/environment/resources.py` | ecology | 2 ECOLOGY | climate | 植被类资源池引导/封顶再生（`core/pools.py` 共享机制） |
 | `domains/environment/vegetation.py` | vegetation | 2 ECOLOGY | climate, ecology | E3 植被斑块动态（生物量生长/枯落/退化恢复/演替/扩散，七类 `vegetation_*` 事件） |
 | `domains/wildlife/wildlife.py` | wildlife | 3 WILDLIFE | climate | 鱼/猎物池引导/再生/捕获结算 |
+| `domains/wildlife/population.py` | wildlife | 3 WILDLIFE | climate, ecology | E4 鸟类聚合种群（斑块×物种单元：能量收支、繁殖/成熟/死亡/迁徙/扩散/捕食，十一类 `wildlife_*` 事件，跨域 `ForageImpact` 单向摄食） |
 | `domains/society/agents/module.py` | agents | 4 SOCIETY | climate, ecology | 人物日结算总调度（拆分自 4390 行 `agents.py`，mixin 归口） |
 | `domains/society/economy.py` | tenancy_economy | 4 SOCIETY | — | 租约、实物借贷、交易、共享仓储、服务队列 |
 | `world/scenarios/xigu/events.py` | xigu_events | 5 IMPACT | agents, ecology | 溪古场景冲击（洪涝/旱/滑坡/野遇/谣言等） |
 
-PHASE_PROJECTION（6）当前无注册模块。profile：`full_modules`（全部六模块）、`base_town_modules`（climate+ecology+agents）、`viz_modules`（同 base_town）、**`ecology_modules`（E3 已建：climate+ecology+wildlife，配置 `vegetation` 节时加 vegetation；零 society 注册/导入，gate 15 门禁）**。
+PHASE_PROJECTION（6）当前无注册模块。profile：`full_modules`（全部六模块）、`base_town_modules`（climate+ecology+agents）、`viz_modules`（同 base_town）、**`ecology_modules`（climate+ecology+wildlife；配置 `vegetation` 节时加 vegetation、配置 `wildlife` 物种表时加 population（E4）；零 society 注册/导入，gate 15 门禁）**。
 
 ### 1.2 状态所有权与依赖
 
@@ -36,7 +37,7 @@ PHASE_PROJECTION（6）当前无注册模块。profile：`full_modules`（全部
 | 主题 | 现状 |
 |---|---|
 | 植被 | 资源池（柴薪/草药/硬木）封顶再生（`EcologyModule`）+ **E3 斑块动态**（`VegetationModule`：生物量生长/枯落/呼吸/退化恢复/演替/扩散，`EnvironmentState.vegetation_patches`；采集压力接口留 E4/人文，分解与河段留 E5/E4） |
-| 动物 | 仅鱼/猎物池（`WildlifeState.pools`）；`WildlifeQuery.populations` 返回池目录快照；无个体/种群/行为。**E4 短设计已交付待裁决**（[wildlife/02](../../systems/wildlife/02-animal-population-and-behavior.md)：聚合种群+年龄组、能量收支、跨域摄食契约） |
+| 动物 | 鱼/猎物池（`WildlifeState.pools`）+ **E4 鸟类聚合种群**（`PopulationModule`：斑块×物种单元、`BirdPopulationState`，能量收支/繁殖/成熟/死亡/迁徙/扩散/捕食，十一类 `wildlife_*` 事件；跨域 `ForageImpact` 单向摄食，Environment 不写种群、Wildlife 不写斑块，gate 16 门禁）。设计 [wildlife/02](../../systems/wildlife/02-animal-population-and-behavior.md) §1–§10 已落地，§11 落地注记（2 实现补充事件 + 1 待外置常量）。`WildlifeQuery.populations` 仍返回池目录快照；危险动物/野兽下山因果链留后续 |
 | 田块生态 | `fields.py`：长势/动态地力/静态地力 + 灾害冲减，经 `EcologicalImpact` 路由（2026-11-21 裁决落地） |
 | 水文 | `hydrology.py`：水井类水源库存/再生/抽取结算；河段水位仅 `water_level_ratio` 一个标量 |
 | 分解/营养/食物网 | **无任何代码** |
@@ -73,7 +74,7 @@ PHASE_PROJECTION（6）当前无注册模块。profile：`full_modules`（全部
 | NE/04 地形 | 矛/规 | `terrain.py` 仅静态引导；滑坡风险/山路状态无演化，滑坡由场景注入 |
 | NE/05 土壤田地 | 部 | 长势/动态地力/静态地力有；生长阶段/虫害/独立土壤湿度无 |
 | NE/06 植被 | 部 | 池再生 + E3 斑块动态（生物量/退化恢复/演替/扩散）；采集压力、分解、河段未实现；状态标注已回写（2026-12-07） |
-| NE/07 动物 | 部+错位 | 仅鱼/猎物池；种群/承载/迁徙/行为未实现；E4 短设计已交付待裁决 |
+| NE/07 动物 | 部+错位 | 鱼/猎物池 + **E4 鸟类种群已落地**（能量/繁殖/死亡/迁徙/扩散/捕食，gate 16 跨域隔离）；危险动物 aggression、野兽下山因果链、捕猎压力再生抑制仍未实现 |
 | NE/08 灾害 | 部+矛 | 文档称累积触发；实际山洪/滑坡/野遇为场景概率注入，仅旱走累积 |
 | NE/09 动力学 | 规 | 文档自注未实现 |
 | NE/10 状态记录 | 矛 | 称各子系统独立快照/查询；实际集中 core+contracts+observability |
@@ -120,8 +121,8 @@ PHASE_PROJECTION（6）当前无注册模块。profile：`full_modules`（全部
 
 | 主题 | 现状 |
 |---|---|
-| 植被动态（生物量/繁殖/演替/退化恢复） | 无（06-vegetation 仅资源点池视角） |
-| 动物种群/个体（年龄结构/能量/出生死亡迁徙/行为） | 无（07-fauna 仅池变量表） |
+| 植被动态（生物量/繁殖/演替/退化恢复） | 已补齐（E3：02-ecology-profile-and-vegetation 设计 + `domains/environment/vegetation.py`，2026-12-07 落地） |
+| 动物种群/个体（年龄结构/能量/出生死亡迁徙/行为） | 已补齐（E4：wildlife/02 设计 + `domains/wildlife/population.py`，2026-12-11 落地；危险动物 / 野兽下山留后续） |
 | 食物网与物种定义（跨域取食关系、FoodWebQuery） | 无任何文档 |
 | 分解者/碎屑/尸体/排泄与分解过程 | 无 |
 | 营养循环（养分归还土壤水体、再利用） | 无（05 仅有地力） |

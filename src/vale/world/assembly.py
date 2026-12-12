@@ -72,12 +72,12 @@ def viz_modules(seed: int) -> list[Module]:
 def ecology_modules(seed: int, config=None) -> list[Module]:
     """生态独立运行档案（E3，02 文档 §2）：零 society 注册与导入（ADR 010 §2.4）。
 
-    模块清单 Climate → Ecology → Wildlife →（可选）Vegetation；调度顺序由
-    phase 声明决定（NATURAL 1 → ECOLOGY 2 → WILDLIFE 3），不新开 phase。
-    植被模块按配置注册：``natural_params.vegetation`` 缺节即不注册
-    （退化形态 Climate+Ecology+Wildlife，缺省能跑）；Wildlife 为 A 池占位
-    （现状模块原样进 profile，种群机制属 E4）。气候随机走独立 seeded Random
-    （与 full/base_town 同一契约：同 seed 一致事件流）。
+    模块清单 Climate → Ecology → Wildlife →（可选）Vegetation →（可选）
+    WildlifePopulation；调度顺序由 phase 声明决定（NATURAL 1 → ECOLOGY 2 →
+    WILDLIFE 3），不新开 phase。植被模块按 ``natural_params.vegetation`` 注册；
+    种群模块按 ``wildlife_params`` 注册（缺 wildlife-params.yaml 即不注册，
+    退化形态缺省能跑）；鱼/猎物池 WildlifeModule 与种群并存不合并（ADR 010 §2.3）。
+    气候随机走独立 seeded Random（与 full/base_town 同一契约：同 seed 一致事件流）。
     """
     modules: list[Module] = [
         ClimateModule(rng=random.Random(seed)),
@@ -89,6 +89,11 @@ def ecology_modules(seed: int, config=None) -> list[Module]:
         from vale.domains.environment.vegetation import VegetationModule
 
         modules.append(VegetationModule())
+    wildlife_params = getattr(config, "wildlife_params", None)
+    if wildlife_params is not None:
+        from vale.domains.wildlife.population import WildlifePopulationModule
+
+        modules.append(WildlifePopulationModule())
     return modules
 
 
@@ -155,6 +160,26 @@ def build_world(config, event_log: EventLog, *, modules: list[Module]) -> World:
 
         world.vegetation_catalog = build_vegetation_catalog(
             world.environment_seed_source.get(), vegetation_params
+        )
+    # E4（02 文档 §5）：鸟类物种目录装配期一次性转换（Seed 5 鸟 + traits.diet）。
+    # 仅当注册了种群模块时接线；核对配置 species 与 Seed 一一对应，不符启动即报错。
+    if any(getattr(module, "name", None) == "wildlife_population" for module in modules):
+        wildlife_params = getattr(config, "wildlife_params", None)
+        if wildlife_params is None:
+            raise ValueError(
+                "已注册 wildlife_population 模块但缺少 wildlife-params.yaml（坏配置，启动即报错）"
+            )
+        ecology_seed_cfg = (
+            getattr(world_cfg, "ecology_seed", None) if world_cfg is not None else None
+        )
+        if ecology_seed_cfg is None:
+            raise ValueError(
+                "wildlife_population 模块需要 ecology_seed 配置（初始状态来源：结构来自 Seed）"
+            )
+        from vale.world.ecology_seed import build_wildlife_species_catalog
+
+        world.wildlife_species_catalog = build_wildlife_species_catalog(
+            config.world.world_id, ecology_seed_cfg, wildlife_params
         )
     # World 默认严格：此处显式校验缺依赖/重名/依赖环/缺 phase，不等首个 tick。
     resolve_order(world.modules)

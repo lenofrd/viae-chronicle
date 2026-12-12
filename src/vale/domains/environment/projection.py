@@ -169,3 +169,12 @@ class EnvironmentProjection(ProjectionBase):
             target.biomass = max(0.0, round(float(payload["target_biomass_after"]), 6))
             if payload.get("target_cover_after") is not None:
                 target.cover = max(0.0, min(1.0, float(payload["target_cover_after"])))
+
+    def _on_vegetation_foraged(self, payload: dict, tick: int) -> None:
+        # E4：鸟类经 ForageImpact 单向取食植被斑块（Wildlife 侧请求，Environment 扣减）。
+        patch = self._vegetation_patch(payload.get("patch_id"))
+        if patch is None or payload.get("stock_after") is None:
+            return False
+        patch.biomass = max(0.0, round(float(payload["stock_after"]), 6))
+        if payload.get("cover") is not None:
+            patch.cover = max(0.0, min(1.0, float(payload["cover"])))

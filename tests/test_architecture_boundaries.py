@@ -61,6 +61,9 @@ STATE_OWNERS: dict[str, set[str]] = {
     # E3 植被斑块动态：唯一所有者 domains.environment.vegetation（生长/枯落/
     # 退化恢复/演替/扩散）；EcologyModule 池机制不变。
     "vegetation_patches": {"domains.environment.vegetation"},
+    # E4 鸟类聚合种群（斑块 × 物种）：唯一所有者 domains.wildlife.population
+    # （能量收支/繁殖/死亡/迁徙/扩散/捕食）；与鱼/猎物池并存不合并。
+    "populations": {"domains.wildlife.population"},
     # 季节劳力簿记：人文劳动管理（2026-11-21 裁决由 EnvironmentState 迁入 HumanState）。
     "field_season_labor": {"domains.society.agents.actions"},
     # 静态生成副本（P4 世界生成分段）：地形栅格由环境域从生成结果引导。
@@ -107,7 +110,7 @@ HUMAN_FIELDS = {
     "public_treasury", "community_reserves", "building_needs", "representatives",
     "elections", "headman_id", "acting_headman_id", "council_decisions", "appeals",
 }
-WILDLIFE_FIELDS = {"pools"}
+WILDLIFE_FIELDS = {"pools", "populations"}
 
 FIELD_CONTAINERS = {
     "environment": ENVIRONMENT_FIELDS,

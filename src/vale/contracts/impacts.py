@@ -73,3 +73,21 @@ class EcologicalImpact:
         return reset_field_growth(
             world, field_node, agent_id=agent_id, household_id=household_id,
         )
+
+
+class ForageImpact:
+    """E4 摄食契约（02 文档 §4）：Wildlife 提交取食意图，Environment 所有者结算。
+
+    单向流动：Wildlife 只经此契约请求取食，不直写 ``vegetation_patches``；
+    Environment 扣减斑块生物量并写 ``vegetation_foraged`` 事件，返回实际取食量。
+    调用方按 ``forage_seed_share`` 计算 requested（经 EnvironmentQuery 只读斑块
+    生物量），本契约只做库存夹取路由。
+    """
+
+    @staticmethod
+    def forage(world, patch_id: str, requested_kg: float, *, species_id: str = "") -> float:
+        """请求在 patch_id 取食 requested_kg，返回实际获取量（kg）。"""
+        # 延迟导入：避免 contracts ↔ environment.vegetation 模块级循环。
+        from vale.domains.environment.vegetation import apply_forage
+
+        return apply_forage(world, patch_id, requested_kg, species_id=species_id)

@@ -1,6 +1,6 @@
 ﻿# 动物与生态子系统总览
 
-> **能力状态**（E1 审计 2026-11-22）：**部分实现**——仅鱼/猎物资源池的引导/再生/捕获结算（`domains/wildlife/wildlife.py`）；种群、承载力、迁徙、行为全部未实现。**E4 短设计已交付待裁决**：[02-animal-population-and-behavior.md](02-animal-population-and-behavior.md)（聚合种群 + 年龄组、能量收支、繁殖/死亡/迁徙/扩散/捕食、跨域摄食契约）；文中状态变量表与事件清单按**规划**读。
+> **能力状态**（E1 审计 2026-11-22，E4 落地更新 2026-12-11）：鱼/猎物资源池的引导/再生/捕获结算已实现（`domains/wildlife/wildlife.py`）；**E4 鸟类聚合种群已落地**（`domains/wildlife/population.py`，斑块 × 物种单元：能量收支、繁殖/成熟/死亡/迁徙/扩散/捕食、跨域 `ForageImpact` 单向摄食契约）。设计 [02-animal-population-and-behavior.md](02-animal-population-and-behavior.md) §1–§10 已落地，§11 为落地注记（含 2 个实现补充事件 `wildlife_matured` / `wildlife_consumed` 与 1 项待外置常量 `_WATER_STRESS_*`）。其余类群（危险动物 aggression / 野兽下山因果链、捕猎压力 h5+ 再生抑制）仍待后续阶段。
 
 ## 1. 目的
 定义鱼类、水鸟、猎物、危险动物的分布、数量、活动规律，以及动物如何随季节、水文、植被、人类捕猎变化，如何影响人物生计和安全。

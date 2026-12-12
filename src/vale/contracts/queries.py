@@ -181,6 +181,41 @@ class EnvironmentQuery:
             )
         return EnvironmentQuery._seed_value(world, x, y, asset)
 
+    # --- E3/E4：植被斑块只读（供 Wildlife 经查询契约读；返回标量/元组，不暴露可变对象） ---
+
+    @staticmethod
+    def vegetation_patch_ids(world: World) -> tuple[str, ...]:
+        """全部斑块 id；未引导/无植被模块返回空元组。"""
+        return tuple(world.state.environment.vegetation_patches)
+
+    @staticmethod
+    def patch_biomass(world: World, patch_id: str) -> float:
+        patch = world.state.environment.vegetation_patches.get(patch_id)
+        return float(patch.biomass) if patch is not None else 0.0
+
+    @staticmethod
+    def patch_community_type(world: World, patch_id: str) -> str:
+        patch = world.state.environment.vegetation_patches.get(patch_id)
+        return patch.community_type if patch is not None else ""
+
+    @staticmethod
+    def patch_area_ha(world: World, patch_id: str) -> float:
+        """斑块面积（公顷）：30 m 像元 × area_px / 10000。"""
+        patch = world.state.environment.vegetation_patches.get(patch_id)
+        if patch is None:
+            return 0.0
+        return round(patch.area_px * 900.0 / 10000.0, 6)
+
+    @staticmethod
+    def patch_neighbors(world: World, patch_id: str) -> tuple[str, ...]:
+        patch = world.state.environment.vegetation_patches.get(patch_id)
+        return tuple(patch.neighbors) if patch is not None else ()
+
+    @staticmethod
+    def water_level_ratio(world: World) -> float:
+        """当前水位库存占容量比 [0,1]（E4 饮水胁迫只读；不写水源库存）。"""
+        return float(world.state.environment.water_level_ratio)
+
     # --- P3 第二轮：节点 ↔ Cell 显式登记（world.grid_binding，不进 WorldState） ---
 
     @staticmethod
@@ -256,3 +291,14 @@ class WildlifeQuery:
     def populations(world: World) -> Mapping[str, Any]:
         """动物域状态只读视图（当前为池目录快照；P5 扩种群）。"""
         return MappingProxyType(world.state.wildlife.model_dump())
+
+    @staticmethod
+    def population_units(world: World) -> Mapping[str, Any]:
+        """E4 鸟类聚合种群单元只读快照（键 = unit_id ``{patch_id}:{species_id}``）。
+
+        返回值快照（model_dump），调用方改不到所有者状态；供 viz / 回放 / 报告用。
+        """
+        return MappingProxyType({
+            uid: pop.model_dump(mode="json")
+            for uid, pop in world.state.wildlife.populations.items()
+        })

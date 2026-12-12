@@ -283,3 +283,44 @@ def test_gate_15_ecology_profile_has_no_society_import() -> None:
                 stack.append(nxt)
     offenders = sorted(module for module in seen if module.startswith("domains.society"))
     assert offenders == [], f"ecology profile 导入闭包含 society 模块：{offenders}"
+
+
+# ---------------------------------------------------------------------------
+# 六、E4 增补门禁（16）：Environment ↔ Wildlife 互不直访对方状态（只经 contracts）
+# ---------------------------------------------------------------------------
+
+
+def _state_container_accesses(path: Path, container: str) -> set[str]:
+    """文件里 ``<...>.state.<container>.<field>`` 形式的字段集合（读或写）。"""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    fields: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute):
+            continue
+        owner = node.value
+        if isinstance(owner, ast.Attribute) and owner.attr == container:
+            grand = owner.value
+            if isinstance(grand, ast.Attribute) and grand.attr == "state":
+                fields.add(node.attr)
+    return fields
+
+
+def test_gate_16_environment_wildlife_isolate_state_access() -> None:
+    """16. Environment 与 Wildlife 互不直访对方领域状态（须经 contracts）。
+
+    Wildlife 读环境只能经 ``EnvironmentQuery``，写植被只能经 ``ForageImpact``；
+    Environment 不得读取或写入 ``state.wildlife``。静态扫描两域源码，出现
+    ``<...>.state.<对方域>.<field>`` 即失败（投影写本域状态不计入）。
+    """
+    domains = SRC / "vale" / "domains"
+    offenders: list[str] = []
+    for path in sorted((domains / "wildlife").glob("*.py")):
+        for field in _state_container_accesses(path, "environment"):
+            offenders.append(f"wildlife/{path.name} -> state.environment.{field}")
+    for path in sorted((domains / "environment").glob("*.py")):
+        for field in _state_container_accesses(path, "wildlife"):
+            offenders.append(f"environment/{path.name} -> state.wildlife.{field}")
+    assert not offenders, (
+        "跨域直访对方领域状态（改用 EnvironmentQuery / ForageImpact 等契约）：\n"
+        + "\n".join(offenders)
+    )

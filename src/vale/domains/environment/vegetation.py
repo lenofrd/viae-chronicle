@@ -410,3 +410,45 @@ class VegetationModule:
                         "target_cover_after": target.cover,
                     },
                 )
+
+
+# ----------------------------------------------------------------------
+# E4 摄食结算（02 文档 §4：Environment 所有者；经 ForageImpact 契约调用）
+# ----------------------------------------------------------------------
+def apply_forage(world: World, patch_id: str, requested_kg: float, *,
+                 species_id: str = "") -> float:
+    """鸟取食结算：扣减斑块生物量，写 ``vegetation_foraged``，返回实际取食 kg。
+
+    守恒式扩充（§3.5）：``biomass = 初始 + Σgrowth − Σlitter − Σrespiration
+    − Σforaged ± Σ繁殖转移``。调用方（Wildlife）按 ``forage_seed_share`` 算好
+    requested；本函数只做库存夹取（不越存量、不写负值），不读 wildlife 配置
+    （单向契约）。
+    """
+    if requested_kg <= 0.0:
+        return 0.0
+    patch = world.state.environment.vegetation_patches.get(patch_id)
+    if patch is None:
+        return 0.0
+    params = getattr(world.config.natural_params, "vegetation", None)
+    if params is None:
+        return 0.0
+    capacity = _capacity(params.types[patch.community_type], patch.area_px)
+    granted = round(min(requested_kg, patch.biomass), 6)
+    if granted <= 0.0:
+        return 0.0
+    stock_before = patch.biomass
+    _set_biomass(patch, stock_before - granted, capacity)
+    world.event_log.append(
+        world.current_tick,
+        "vegetation_foraged",
+        {
+            "patch_id": patch_id,
+            "species_id": species_id,
+            "requested": round(requested_kg, 6),
+            "granted": granted,
+            "stock_before": round(stock_before, 6),
+            "stock_after": patch.biomass,
+            "cover": patch.cover,
+        },
+    )
+    return granted

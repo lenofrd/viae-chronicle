@@ -164,3 +164,27 @@
 | 门禁 | `tests/test_p8_architecture_gates.py`（gate 16：Environment↔Wildlife 无跨域直写） |
 | 专项测试 | `test_e4_wildlife_population.py`（新；可行性/边界/坏配置/渲染/回放/守恒/契约单向） |
 | 文档回写 | wildlife/00-overview 能力状态、audits/ecology-foundation 状态所有权表、README、本档落地注记、TASKS 修订注记 |
+
+## 11. 落地注记（E4 实现，2026-12-11）
+
+**基线**：HEAD `0aa4c19`，工作分支 `ecology-foundation`；设计冻结于本档，§9 十项老板裁决全 A（2026-12-11）。
+
+**实现补充事件**（§6 九类之外，回放一致性与能量精确重建所需，已在 `.ai/STATUS.md` 登记）：
+
+- `wildlife_matured`：幼体成熟进度跨阈值时触发，载荷 `count`、`adults_after`、`juveniles_after`（并隐式重置 `age_progress=0`）。`age_progress` 是成熟进度中间量，其连续累积值不进事件流（与"事件流表达有意义变化"一致），离散效果（幼体→成体）由本事件精确表达；回放对 `age_progress` 只校验边界 [0,1)，不逐值断言。
+- `wildlife_consumed`：每 tick 每存活单元基础能量消耗后触发，载荷 `energy_before`、`energy_after`、`water_stress`。`energy_ratio` 是繁殖/饥饿/扩散的决策核心量，须精确回放；本事件与 `wildlife_fed`（摄食后）、`wildlife_born`（繁殖扣能后）、`wildlife_predated`（捕食获能后）共同覆盖能量的每一次变化，使 `rebuild_state` 逐单元能量与终局一致（专项测试 `pytest.approx` 断言通过，容差 1e-6）。
+
+**载荷与 §6 表格的偏差**（实现时为精确回放 / 定位细化，不改变语义）：
+
+- `wildlife_died` 的 `cause` 实际取值为 `starvation` / `natural` / `migration`；被捕食死亡走 `wildlife_predated`，不计入 died（§6 表格列的 `predation`/`migration_loss` 为预拟，未采用）。
+- `wildlife_predated` 增加 `predator_unit` / `prey_unit`（精确到种群单元）与 `predator_energy_after`；捕食者获能改为每次捕食即时结算（与原循环后一次性结算数值等价，因捕食者成幼数在捕食过程中不变）。
+- `wildlife_fed` 载荷键为 `granted`（非 §6 的 `granted_kg`），带 `energy_after`；`vegetation_foraged` 带 `granted`、`stock_after`、`cover`。
+- `wildlife_diffused` 带 `source_adults_after`、`target_adults_after`，便于回放重建源 / 目标成体数。
+
+**待外置常量（待裁决）**：`domains/wildlife/population.py` 模块级常量 `_WATER_STRESS_THRESHOLD = 0.3`、`_WATER_STRESS_LOSS_MULT = 1.5`（水位低于阈值时能量消耗 ×1.5）。本档 §7 白名单未列此键，当前为临时值 `[调参]`，待老板裁决是否移入 `wildlife-params.yaml`（如移入需同步 schema、YAML、§7、测试）。
+
+**验证**（命令与真实输出见 `.ai/STATUS.md`）：
+
+- 专项测试 `tests/test_e4_wildlife_population.py` 17 passed；gate 16（`test_p8_architecture_gates.py`）通过。
+- 验收 `.check/accept_e4_wildlife_population.py` seed 20261118 / 720 tick：9 项断言全成立——245 种群单元、5 鸟全覆盖、终局 7425 只（不爆增不灭绝）、捕食 952 / 迁徙 147 / 扩散 79 / 繁殖 1176 / 成熟 588 均发生、取食守恒（Σfed = Σforaged = 88526）、回放能量逐单元一致、同 seed 二次运行事件流一致。
+- 全量并行 788 passed（基线 770 + 新增 18），零失败零跳过；viz 36 passed；`scripts/check_schemas.py`、`scripts/check_docs_config.py` 通过。

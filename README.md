@@ -30,8 +30,9 @@ src/vale/              模拟核心
                        terrain 地形栅格、fields 田块生态、resources 植被类资源池、
                        vegetation 植被斑块动态（E3：生长/枯落/退化恢复/演替/扩散）、
                        projection 环境事件投影
-    wildlife/          动物域：state 状态模型、wildlife 鱼/猎物存量池（个体与种群留待后续）、
-                       projection 动物事件投影
+    wildlife/          动物域：state 状态模型、wildlife 鱼/猎物存量池、
+                       population 鸟类聚合种群（E4：斑块×物种单元、能量收支、
+                       繁殖/成熟/死亡/迁徙/扩散/捕食）、projection 动物事件投影
     society/           人文社会域：state 状态模型、households 家庭访问器、
                        land 土地、community 社区设施、social 社会互动、
                        governance 治理、construction 建造、economy 租佃经济、
@@ -48,6 +49,7 @@ src/vale/              模拟核心
                        seed_loader Environment Seed 只读加载（ADR 011 P2，GDAL 依赖仅在
                        此边界）、seed_mapping 节点↔Cell 显式登记（P3）、
                        vegetation_seed WorldCover→植被斑块目录转换（E3）、
+                       ecology_seed Xigu Ecology Seed→鸟类物种目录转换（E4，复用 EX-0 校验）、
                        georef 生成器输出节点坐标（类型分区 + 软参考）
   world/scenarios/xigu/ 溪古镇场景独有逻辑（xigu_events 季节性灾害/村落事件），不进通用领域
   observability/       只读观察层（事件查询、文本渲染、导出、CLI viewer）
