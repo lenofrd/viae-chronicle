@@ -249,7 +249,7 @@ def test_tick_from_date_rejects_out_of_range():
 # 只读存储：坏载荷解析 + 不崩
 # --------------------------------------------------------------------------
 def test_broken_payload_parsed_and_flagged(tmp_path):
-    db = tmp_path / "bad.db"
+    db = tmp_path / "bad#payload.db"
     _write_events(db, [
         (0, "weather_changed", "这不是合法的 JSON {"),
         (0, "agent_action_taken", {"agent_name": "林远", "action": "eat"}),

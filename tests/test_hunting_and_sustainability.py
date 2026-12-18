@@ -7,6 +7,7 @@ eat 多食物优先级、受伤不致死、季节/天气修正、无负不变量
 """
 from __future__ import annotations
 
+from household_helpers import started_world as world, agent_world as _build
 from collections import Counter
 
 from household_helpers import attach_test_resource_pools, hh
@@ -19,36 +20,9 @@ import pytest
 from vale.config.schema.agents import GatheringActionTuning
 from vale.config.schema.natural_params import Season, WeatherType
 from vale.core.config_loader import load_config
-from vale.core.event_log import EventLog
 from vale.core.scheduler import run_tick
-from vale.core.world import World
 from vale.domains.society.agents import IMPOSSIBLE, AgentModule, _candidate_actions, _target_node
-from vale.domains.environment.climate import ClimateModule
 from vale.observability.render import render_event
-
-
-def _build(seed: int = 0) -> World:
-    cfg = load_config("brookvale-town-001")
-    log = EventLog(":memory:")
-    w = World(world_id=cfg.world.world_id, event_log=log,
-              start_tick=cfg.world.start_tick, config=cfg,
-              allow_missing_dependencies=True)  # 孤立模块夹具：显式允许缺失依赖
-    attach_test_resource_pools(w)
-    w.register(ClimateModule(rng=random.Random(seed)))
-    w.register(AgentModule(rng=random.Random(seed * 7 + 13)))
-    return w
-
-
-@pytest.fixture
-def world():
-    w = _build(0)
-    # 任务12：采集/进食单元测试隔离婚配合并（家庭机制由 task12 专项覆盖）
-    for m in w.modules:
-        if m.name == "agents":
-            m._settle_marriage = lambda *a, **k: None  # noqa: SLF001
-            m._settle_courtship = lambda *a, **k: None  # noqa: SLF001 婚配已下沉为 court 动作
-    run_tick(w)  # 初始化 agents / climate
-    return w
 
 
 def _module(world) -> AgentModule:

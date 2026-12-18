@@ -6,34 +6,20 @@ collect_water 产水与守恒、日耗按成员数扣减、moisture 接入产量
 """
 from __future__ import annotations
 
+from household_helpers import agent_world as _build
 from household_helpers import hh
 from vale.domains.society.households import work_node_of
 
-import random
 
 import pytest
 from pydantic import ValidationError
 
-from household_helpers import attach_test_resource_pools
 from vale.config.schema.natural_params import HydrologyEvolutionParams, Season
 from vale.core.config_loader import load_config
-from vale.core.event_log import EventLog
 from vale.world.replay import rebuild_state
 from vale.core.scheduler import run_tick
-from vale.core.world import World
 from vale.domains.society.agents import AgentModule, SpatialIndex, expected_yield
 from vale.domains.environment.climate import ClimateModule
-
-
-def _build(seed: int = 0) -> World:
-    cfg = load_config("brookvale-town-001")
-    w = World(world_id=cfg.world.world_id, event_log=EventLog(":memory:"),
-              start_tick=cfg.world.start_tick, config=cfg,
-              allow_missing_dependencies=True)  # 孤立模块夹具：显式允许缺失依赖
-    attach_test_resource_pools(w)
-    w.register(ClimateModule(rng=random.Random(seed)))
-    w.register(AgentModule(rng=random.Random(seed * 7 + 13)))
-    return w
 
 
 @pytest.fixture
@@ -398,6 +384,41 @@ def test_missing_moisture_gear_rejected():
 # =========================================================================== #
 # 回放
 # =========================================================================== #
+def test_catchment_reconciles_with_well_and_replay():
+    from types import SimpleNamespace
+    from scripts.nature_audit import NatureAudit
+
+    w = _build(0)
+    w.config.terrain = [SimpleNamespace(slope=0.25)]
+    audit = NatureAudit()
+    for _ in range(20):
+        day = w.current_tick
+        run_tick(w)
+        audit.observe(w, day)
+    assert not audit.errors
+    events = w.event_log.all()
+    opening = w.event_log.by_type("water_source_initialized")[0]["payload"]
+    assert opening["source"]["current_stock"] == 3600
+    assert w.event_log.by_type("water_withdrawn")
+    replay = rebuild_state(events, w.config).state.environment
+    assert replay.soil_water_mm == w.state.environment.soil_water_mm
+    assert replay.water_level_ratio == w.state.environment.water_level_ratio
+    assert replay.water_sources == w.state.environment.water_sources
+
+
+@pytest.mark.parametrize("soil,ground,rain,slope", [(0, 0, 0, 0), (100, 500, 300, 0), (5, 20, 400, 1)])
+def test_catchment_extremes(soil, ground, rain, slope):
+    from vale.domains.environment.hydrology import basin_balance
+
+    params = load_config("brookvale-town-001").natural_params.hydrology_evolution.catchment
+    result = basin_balance(soil, ground, rain, slope, params)
+    assert min(result.values()) >= 0
+    assert result["soil"] <= params.soil_capacity_mm
+    assert result["aquifer"] <= params.aquifer_capacity_mm
+    assert sum(result[k] for k in ("soil", "aquifer", "runoff", "evaporation", "outflow")) == pytest.approx(
+        soil + ground + rain)
+
+
 def test_replay_restores_hydrology_and_household_water():
     cfg = load_config("brookvale-town-001")
     w = _build(0)
@@ -419,3 +440,22 @@ def test_replay_restores_hydrology_and_household_water():
                 f"water replay mismatch for {hid}: runtime={household.water}, "
                 f"replay={state.human.households[hid].water}; events={water_events}"
             )
+
+@pytest.mark.parametrize("grain,fish,left", [
+    (0.4, 0.8, (0, 0.2)),
+    (0.4, 1.2, (0.4, 0.2)),
+    (0.4, 0.3, (0, 0)),
+    (0.25, 0, (0, 0)),
+])
+def test_meal_stock_balance(world, grain, fish, left):
+    mod = _module(world)
+    tuning = world.config.agents.tuning
+    agent = world.state.human.agents["lin_yuan"]
+    home = hh(world, agent)
+    for field in tuning.physiology.food_fields:
+        setattr(home, field, 0.0)
+    home.grain, home.fish, home.water = grain, fish, 2.0
+    agent.hunger = 70.0
+    mod._execute(world, agent, "eat", mod._perceive(world, agent), tuning)
+    assert (home.grain, home.fish) == pytest.approx(left)
+    assert agent.hunger == pytest.approx(70 - 60 * min(grain + fish, 1))

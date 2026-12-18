@@ -1,12 +1,10 @@
 from __future__ import annotations
 
+from household_helpers import make_world
 from vale.config.schema.natural_params import Season
-from vale.core.config_loader import LoadedConfig, load_config
 import pytest
-from vale.core.event_log import EventLog
 from vale.domains.society.state import BuildingState
 from vale.world.replay import rebuild_state
-from vale.core.world import World
 from vale.domains.society.agents import AgentModule, SpatialIndex
 from vale.domains.society.community import (
     environmental_injury_multiplier, fatigue_efficiency,
@@ -15,24 +13,6 @@ from vale.domains.society.community import (
     request_community_relief, settle_community_reserves, settle_storage_capacity,
     update_building_needs,
 )
-from vale.world.xigu import build_xigu_agents_config, generate_xigu_town
-
-
-def make_world():
-    base = load_config("brookvale-town-001")
-    generated = generate_xigu_town(base_spatial=base.spatial)
-    config = LoadedConfig(
-        world=base.world,
-        natural_params=base.natural_params,
-        spatial=generated.spatial,
-        agents=build_xigu_agents_config(generated, base.agents.tuning, base.agents),
-        terrain=generated.terrain,
-        resources=generated.resources,
-    )
-    log = EventLog(":memory:")
-    world = World(config.world.world_id, log, config.world.start_tick, config)
-    AgentModule()._ensure_agents(world, config.agents)
-    return world, log, config
 
 
 def test_daily_fatigue_accumulates_labor_and_recovers_in_dwelling():
@@ -100,7 +80,6 @@ def test_workshop_efficiency_requires_matching_parcel_node_and_active_building()
         assert production_efficiency_at_node(world, node_id, "weave", tuning) == 1.0
     finally:
         log.close()
-
 
 
 def test_fatigue_waits_seven_days_then_extends_work_time_without_reducing_yield():
@@ -196,10 +175,52 @@ def test_relief_requires_household_request_and_manager_approval_then_replays():
         log.close()
 
 
-def test_household_work_plan_assigns_distinct_tasks_and_records_roles():
+def test_household_work_plan_filters_over_budget_roles_before_assignment(monkeypatch):
     world, log, config = make_world()
     try:
         module = AgentModule()
+        tuning = config.agents.tuning
+        adults = [
+            a for a in world.state.human.agents.values()
+            if a.alive and tuning.aging.stage_for(
+                (world.current_tick - a.birth_tick) // 360
+            ).work_allowed
+        ]
+        first, second = adults[:2]
+        home = world.state.human.households[first.household_id]
+        if second.household_id != first.household_id:
+            world.state.human.households[second.household_id].member_ids.remove(second.agent_id)
+            home.member_ids.append(second.agent_id)
+            second.household_id = first.household_id
+        monkeypatch.setattr(module, "_candidate_actions_for", lambda *_: ["hunt", "fish"])
+        monkeypatch.setattr(module, "score_action", lambda action, *_: 2 if action == "hunt" else 1)
+        perceive = module._perceive
+
+        def with_routes(world, member):
+            p = perceive(world, member)
+            p.distance_from_location.update(low_mountain=8.762, game_trail=8.762, river_town=3.5)
+            return p
+
+        monkeypatch.setattr(module, "_perceive", with_routes)
+        # Fishing takes exactly 10 TU. Both workers can fish, neither can hunt.
+        monkeypatch.setattr(module, "_work_window_tu", lambda _: 10)
+        plan = module._plan_household_work(world, tuning)
+        roles = [plan.get(member_id) for member_id in home.member_ids]
+        assert roles == ["fish", "fish"]
+        monkeypatch.setattr(module, "_work_window_tu", lambda _: 9)
+        assert module._plan_household_work(world, tuning) == {}
+    finally:
+        log.close()
+
+
+def test_household_work_plan_assigns_distinct_tasks_and_records_roles(monkeypatch):
+    world, log, config = make_world()
+    try:
+        module = AgentModule()
+        # Isolate task diversity from generated roads: both workers can reach
+        # the candidate jobs within the work window.
+        module._spatial = SpatialIndex(config.spatial)
+        monkeypatch.setattr(module._spatial, "travel_tu", lambda a, b: 0 if a == b else 1)
         adults = [
             agent for agent in world.state.human.agents.values()
             if agent.alive and config.agents.tuning.aging.stage_for(
@@ -350,7 +371,6 @@ def test_housing_need_has_buffer_and_replays_as_a_deliberation_signal():
         log.close()
 
 
-
 def test_market_public_space_limits_visitors_and_rotates_queue():
     world, log, config = make_world()
     try:
@@ -373,7 +393,6 @@ def test_market_public_space_limits_visitors_and_rotates_queue():
         log.close()
 
 
-
 def test_dwelling_crowding_reduces_daily_fatigue_recovery():
     world, log, config = make_world()
     try:
@@ -394,7 +413,6 @@ def test_dwelling_crowding_reduces_daily_fatigue_recovery():
         assert event["recovery"] == 1.0
     finally:
         log.close()
-
 
 
 def test_building_wear_is_gradual_and_replayable():

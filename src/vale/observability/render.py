@@ -359,6 +359,9 @@ def _render_gather_fail(payload: dict) -> tuple[str, bool]:
     verb, _ = _gather_verb_product(action)
     node = payload.get("resource_node", "?")
     reason = payload.get("reason", "未果")
+    reason = {"unsuccessful_attempt": "未能采获", "stock_depleted": "存量耗尽",
+              "below_transfer_unit": "不足最小交付量", "restricted": "禁止采集",
+              "extraction_limit": "达到当日采集上限", "zero_request": "请求量为零"}.get(reason, reason)
     text = f"[{name}] 去{node}{verb}，{reason}"
     degraded = not all(k in payload for k in ("agent_id", "action"))
     return text, degraded
@@ -392,6 +395,7 @@ CAUSE_DESC = {
     "aging": "衰老",
     "injury": "伤重",
     "illness": "病故",
+    "cold_exposure": "受寒",
     "health_bottomed": "健康耗尽",
 }
 

@@ -81,6 +81,16 @@ def _lod_tier(world: World, patch_id: str) -> DetailTier:
         return DetailTier.NORMAL
 
 
+def _water_factor(world, params):
+    """Wild vegetation draws on root-zone moisture, capped at field capacity."""
+    env = world.state.environment
+    basin = world.config.natural_params.hydrology_evolution.catchment
+    if basin is None or env.soil_water_mm is None:
+        return params.water_factor_by_gear[env.irrigation_gear]
+    field_capacity = basin.soil_capacity_mm * basin.field_capacity_fraction
+    return min(1.0, max(0.0, env.soil_water_mm / field_capacity))
+
+
 class VegetationModule:
     name = "vegetation"
     phase = PHASE_ECOLOGY
@@ -172,10 +182,10 @@ class VegetationModule:
         climate_factor = params.season_weight[season] * _temp_response(
             params.temperature, climate.temperature_c
         )
-        water_factor = params.water_factor_by_gear[env.irrigation_gear]
+        water_factor = _water_factor(world, params)
         stress_factor = params.stress_factor_by_drought[climate.drought_state.value]
         soil_factor = self._soil_factor if self._soil_factor is not None else 0.0
-        # 环境胁迫（退化驱动）：旱情态 × 水位档 × 季节（§3.4）。
+        # 环境胁迫（退化驱动）：旱情态 × 可用水分 × 季节。
         env_stress = climate_factor * water_factor * stress_factor
 
         patches = env.vegetation_patches
@@ -200,7 +210,8 @@ class VegetationModule:
                 * patch.area_px
                 * _CELL_AREA_M2
             )
-            growth = round(min(raw_growth, capacity - patch.biomass), 6)
+            # An empty patch must receive biomass from a neighbouring seed source first.
+            growth = round(min(raw_growth, capacity - patch.biomass), 6) if patch.biomass > 0 else 0.0
             if growth > 0.0:
                 stock_before = patch.biomass
                 _set_biomass(patch, stock_before + growth, capacity)
@@ -223,15 +234,14 @@ class VegetationModule:
                 )
 
             # 2) 枯落与呼吸（显式损耗事件，不静默蒸发）
-            litter_amount = round(params.litter_rate[patch.community_type] * patch.biomass, 6)
-            respiration_amount = round(
-                params.respiration_rate[patch.community_type] * patch.biomass, 6
-            )
-            if litter_amount + respiration_amount > 0.0:
-                # 存量不足时按序夹取（呼吸优先扣减），不写负值。
-                applied_resp = min(respiration_amount, patch.biomass)
-                applied_litter = min(litter_amount, patch.biomass - applied_resp)
-                _set_biomass(patch, patch.biomass - applied_resp - applied_litter, capacity)
+            respiration_rate = params.respiration_rate[patch.community_type]
+            loss_rate = respiration_rate + params.litter_rate[patch.community_type]
+            total_loss = round(min(1.0, loss_rate) * patch.biomass, 6)
+            if total_loss > 0.0:
+                # 先按总损耗舍入，再分配给呼吸和枯落，避免两个半单位同时舍去。
+                applied_resp = min(round(respiration_rate * patch.biomass, 6), total_loss)
+                applied_litter = round(total_loss - applied_resp, 6)
+                _set_biomass(patch, patch.biomass - total_loss, capacity)
                 patch.litter = round(patch.litter + applied_litter, 6)
                 world.event_log.append(
                     world.current_tick,

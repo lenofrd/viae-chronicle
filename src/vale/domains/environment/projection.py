@@ -70,6 +70,10 @@ class EnvironmentProjection(ProjectionBase):
             self.state.environment.fertility_factor[node_id] = max(.1, float(payload["fertility_after"]))
 
     # -- 任务30：水文与水源库存 --------------------------------------------- #
+    def _on_catchment_balance(self, payload: dict, tick: int) -> None:
+        self.state.environment.soil_water_mm = payload["soil"]
+        self.state.environment.water_level_ratio = payload["level"]
+
     def _on_water_level_changed(self, payload: dict, tick: int) -> None:
         if payload.get("after") is not None:
             self.state.environment.water_level_ratio = max(0.0, min(1.0, float(payload["after"])))

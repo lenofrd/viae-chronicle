@@ -11,7 +11,8 @@
 """
 from __future__ import annotations
 
-from household_helpers import attach_test_resource_pools, hh
+from household_helpers import agent_world as _build
+from household_helpers import hh
 from vale.domains.society.households import home_node_of, work_node_of
 
 import random
@@ -19,35 +20,18 @@ import random
 import pytest
 
 from vale.config.schema.agents import AgentSex
-from vale.config.schema.natural_params import Season, WeatherType
 from vale.core.calendar import DAYS_PER_YEAR
-from vale.core.config_loader import load_config
-from vale.core.event_log import EventLog
 from vale.core.scheduler import run_tick
 from vale.domains.society.state import AgentState, DebtRecord, HouseholdState
-from vale.core.world import World
 from vale.domains.society.agents import (
     AgentModule,
-    Perception,
     SpatialIndex,
     _lender_node,
     age_years,
     select_creditor,
 )
-from vale.domains.environment.climate import ClimateModule
 from vale.observability.query import EventFilter, apply_filter
 from vale.observability.render import render_event
-
-
-def _build(seed: int = 0) -> World:
-    cfg = load_config("brookvale-town-001")
-    w = World(world_id=cfg.world.world_id, event_log=EventLog(":memory:"),
-              start_tick=cfg.world.start_tick, config=cfg,
-              allow_missing_dependencies=True)  # 孤立模块夹具：显式允许缺失依赖
-    attach_test_resource_pools(w)
-    w.register(ClimateModule(rng=random.Random(seed)))
-    w.register(AgentModule(rng=random.Random(seed * 7 + 13)))
-    return w
 
 
 @pytest.fixture
@@ -412,13 +396,6 @@ def test_d8_newborn_uses_household_work_node(world):
 # =========================================================================== #
 # D9：依赖者进食
 # =========================================================================== #
-def _eat_perception(child: AgentState, home: str) -> Perception:
-    return Perception(
-        agent=child, weather=WeatherType.SUNNY, temperature_c=10.0, is_raining=False,
-        season=Season.SPRING, work_field_growth=0.0, lender_node=home, can_eat=True,
-    )
-
-
 def test_d9_dependent_consumes_household_stock(world):
     """D9 改写：未成年人直接消费家庭库存，不做跨家庭/跨个人转账。"""
     mod = _module(world)
@@ -434,7 +411,7 @@ def test_d9_dependent_consumes_household_stock(world):
     # 阶段三第2轮：未成年口粮按 consumption.minor_food_share 扣减（成年不变）
     cost = tuning.physiology.eat_grain_cost * tuning.consumption.minor_food_share
 
-    mod._execute(world, child, "eat", _eat_perception(child, home_node_of(world, child)), tuning)  # noqa: SLF001
+    mod._execute(world, child, "eat", mod._perceive(world, child), tuning)  # noqa: SLF001
     assert hh(world, mother).grain == pytest.approx(100.0 - cost)
     assert hh(world, father).grain == pytest.approx(10.0)  # 父方家庭不受影响
     ev = world.event_log.by_type("agent_action_taken")[-1]["payload"]
@@ -486,12 +463,33 @@ def test_d11_debt_split_between_heir_and_forgiveness(world):
     _move_out(world, zhao)  # 跨户继承才转移债务
     hh(world, lin).debts = [DebtRecord(debtor_household_id="hh_lin_yuan",
                                        creditor_household_id="hh_li_quan",
-                                       amount=10.0, originated_tick=0, due_tick=9999)]
+                                       amount=10.0, originated_tick=0, due_tick=9999,
+                                       origin="market_credit", resource="fish", overdue=True)]
     mod._execute_inheritance(world, lin, tuning)  # noqa: SLF001
     assert hh(world, zhao).debt == pytest.approx(5.0)
+    inherited = hh(world, zhao).debts[0]
+    assert inherited.origin == "market_credit" and inherited.overdue
+    assert inherited.resource == "fish" and inherited.originated_tick == 0
+    assert world.event_log.by_type("debt_transferred")[-1]["payload"]["record_after"] == inherited.model_dump()
     assert hh(world, lin).debt == pytest.approx(0.0)
     assert world.event_log.by_type("debt_transferred")[-1]["payload"]["amount"] == pytest.approx(5.0)
     assert world.event_log.by_type("debt_written_off")[-1]["payload"]["amount"] == pytest.approx(5.0)
+
+
+def test_debtor_inheriting_creditor_claim_cancels_only_own_debt(world):
+    creditor = world.state.human.agents["zhao_cuilan"]
+    debtor = world.state.human.agents["lin_yuan"]
+    _move_out(world, creditor)
+    home, source = hh(world, debtor), hh(world, creditor)
+    home.debts = [
+        DebtRecord(debtor_household_id=home.household_id, creditor_household_id=key,
+                   amount=2.0, originated_tick=0, due_tick=30, resource="fish")
+        for key in (source.household_id, "hh_li_quan")
+    ]
+    _module(world)._settle_creditor_dissolution(world, source, creditor, home)
+    assert [d.creditor_household_id for d in home.debts] == ["hh_li_quan"]
+    event = world.event_log.by_type("debt_written_off")[-1]["payload"]
+    assert (event["reason"], event["resource"], event["amount"]) == ("heir_is_debtor", "fish", 2)
 
 
 def test_q5_creditor_dissolution_transfer_carries_each_debtor_household():
@@ -624,7 +622,7 @@ def test_d16_household_market_sends_adult_executor(world):
             if p["household_id"] == household.household_id]
     assert len(sent) == 1  # 每户每日一次
     assert sent[0]["agent_id"] != child.agent_id  # 未成年不单独赴集，由成年成员执行
-    assert set(summary["skipped"]) == {"dead_or_incap", "too_far", "too_weak"}
+    assert set(summary["skipped"]) == {"dead_or_incap", "too_far", "too_weak", "no_time"}
 
 
 # =========================================================================== #

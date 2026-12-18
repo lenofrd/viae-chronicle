@@ -32,7 +32,13 @@ class PeopleProjection(SocietyProjectionBase):
             if payload.get("high_days_after") is not None:
                 agent.fatigue_high_days = int(payload["high_days_after"])
 
+    def _on_gather_fail(self, payload: dict, tick: int) -> None:
+        if "observed_portion" in payload:
+            agent = self._ensure_agent(payload["agent_id"], payload)
+            agent.record_gather(payload["action"], tick, payload["observed_portion"])
+
     def _on_gather_success(self, payload: dict, tick: int) -> None:
+        self._on_gather_fail(payload, tick)
         agent_id = payload.get("agent_id")
         field_name = payload.get("output_field")
         if agent_id and field_name in _ASSET_FIELDS and "output_after" in payload:
@@ -133,6 +139,8 @@ class PeopleProjection(SocietyProjectionBase):
                     parent.children_ids.append(child_id)
         last_birth_key = payload.get("mother_id")
         if last_birth_key:
+            if "mother_health_after" in payload:
+                self.state.human.agents[last_birth_key].health = payload["mother_health_after"]
             self.state.human.agents[last_birth_key].last_birth_tick = int(
                 payload.get("birth_tick", tick)
             )
@@ -154,6 +162,10 @@ class PeopleProjection(SocietyProjectionBase):
         agent = self._ensure_agent(agent_id, payload)
         agent.incapacitated = True
         agent.incapacitated_tick = tick
+        agent.death_cause = payload.get("cause")
+        for field in ("hunger", "stamina"):
+            if field in payload:
+                setattr(agent, field, float(payload[field]))
         if "health" in payload and payload["health"] is not None:
             agent.health = float(payload["health"])
 
@@ -166,6 +178,22 @@ class PeopleProjection(SocietyProjectionBase):
         agent.died_tick = tick
         agent.death_cause = payload.get("cause")
 
+    def _on_agent_aged(self, payload: dict, tick: int) -> None:
+        agent = self._ensure_agent(payload["agent_id"], payload)
+        agent.life_stage = payload["new_stage"]
+        agent.health = payload["health_after"]
+        agent.stamina = payload["stamina_after"]
+
+    def _on_hunger_damage(self, payload: dict, tick: int) -> None:
+        agent = self._ensure_agent(payload["agent_id"], payload)
+        agent.hunger = payload["hunger"]
+        agent.health = payload["health_after"]
+
+    def _on_illness_day(self, payload: dict, tick: int) -> None:
+        agent = self._ensure_agent(payload["agent_id"], payload)
+        agent.illness_days_left = payload["days_left"]
+        agent.health = payload["health_after"]
+
     def _on_cold_exposure(self, payload: dict, tick: int) -> None:
         agent_id = payload.get("agent_id")
         if agent_id and "health_after" in payload:
@@ -175,8 +203,18 @@ class PeopleProjection(SocietyProjectionBase):
         agent_id = payload.get("agent_id")
         if agent_id and "health_after" in payload:
             self._ensure_agent(agent_id, payload).health = float(payload["health_after"])
+            self.state.human.agents[agent_id].last_injury_tick = tick
 
     def _on_health_recovered(self, payload: dict, tick: int) -> None:
         agent_id = payload.get("agent_id")
-        if agent_id and "health_after" in payload:
-            self._ensure_agent(agent_id, payload).health = float(payload["health_after"])
+        after = payload.get("after", payload.get("health_after"))
+        if agent_id and after is not None:
+            self._ensure_agent(agent_id, payload).health = float(after)
+
+    def _on_assisted_meal(self, payload: dict, tick: int) -> None:
+        self._on_agent_action_taken(payload, tick)
+
+    def _on_capacity_restored(self, payload: dict, tick: int) -> None:
+        agent = self._ensure_agent(payload["agent_id"], payload)
+        agent.incapacitated = False
+        agent.incapacitated_tick = agent.death_cause = None

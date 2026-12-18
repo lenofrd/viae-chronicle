@@ -1,10 +1,8 @@
-"""一次秋后迁居实验。用 python -m scripts.move_experiment 运行。"""
-import argparse
+"""一次秋后迁居实验。"""
 from collections import Counter
 import json
 from math import ceil
 
-from scripts.food_experiment import simulate
 from vale.core.calendar import DAYS_PER_YEAR
 from vale.domains.society.agents import SpatialIndex
 from vale.domains.society.agents.demographics import age_years
@@ -23,6 +21,7 @@ class MoveTrial:
     def __init__(self, mode):
         self.mode = mode
         self.moves = []
+        self.vacancies = None  # Not measured until REVIEW.
         self.applicants = []
         self.tracked = set()
         self.focus = set()
@@ -144,11 +143,3 @@ class MoveTrial:
                     fish_gains={k: v / 100 for k, v in sorted(catches.items())},
                     tracked=len(self.tracked),
                     tracked_alive=sum(people[k].alive for k in self.tracked))
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["stay", "one", "all"])
-    parser.add_argument("--seed", type=int, default=20261118)
-    args = parser.parse_args()
-    print(json.dumps(simulate(args.seed, 720, False, policy=MoveTrial(args.mode)), ensure_ascii=False))

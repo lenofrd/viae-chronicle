@@ -1,10 +1,7 @@
 """闲时补耕的三种结算方式。所有金额按百分之一粮记录，仅供内存实验使用。"""
-import argparse
 from collections import Counter, defaultdict
-import json
 from math import ceil
 
-from scripts.food_experiment import simulate
 from scripts.labor_experiment import LaborTrial, split_crop
 from vale.core.calendar import DAYS_PER_YEAR
 from vale.domains.society.households import work_node_of
@@ -119,11 +116,3 @@ class WageTrial(LaborTrial):
                    received=self.received, employer_crop=self.earned, unworked=self.unworked,
                    expired_jobs=self.expired, outstanding_jobs=outstanding, empty=self.empty)
         return out
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("payment", choices=["share", "daily", "advance"])
-    parser.add_argument("--seed", type=int, default=20261118)
-    args = parser.parse_args()
-    print(json.dumps(simulate(args.seed, 720, False, policy=WageTrial(args.payment)), ensure_ascii=False))

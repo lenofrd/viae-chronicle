@@ -94,6 +94,25 @@ def _events(log, event_type: str) -> list[dict]:
 # ---------------------------------------------------------------------------
 # 可行性
 # ---------------------------------------------------------------------------
+def test_root_zone_limits_growth_independently_of_well_gear(seed_env):
+    from vale.domains.environment.vegetation import _water_factor
+
+    world, log, config = _build(seed_env)
+    run_tick(world)
+    env = world.state.environment
+    basin = config.natural_params.hydrology_evolution.catchment
+    params = config.natural_params.vegetation
+    capacity = basin.soil_capacity_mm * basin.field_capacity_fraction
+    for gear in ("dry", "abundant"):
+        env.irrigation_gear = gear
+        for fraction in (0, 0.5, 1, 1.5):
+            env.soil_water_mm = capacity * fraction
+            assert _water_factor(world, params) == min(1, fraction)
+        env.soil_water_mm = None
+        assert _water_factor(world, params) == params.water_factor_by_gear[gear]
+    log.close()
+
+
 def test_patch_bootstrap_and_growth(seed_env) -> None:
     world, log, _config = _build(seed_env)
     run_tick(world)

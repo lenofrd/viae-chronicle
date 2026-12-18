@@ -45,6 +45,7 @@ STATE_OWNERS: dict[str, set[str]] = {
     # Environment（自然）
     "climate": {"domains.environment.climate"},
     "water_level_ratio": {"domains.environment.climate"},
+    "soil_water_mm": {"domains.environment.hydrology"},
     "irrigation_gear": {"domains.environment.climate"},
     # 采集结算在环境域所有者（P3c 起契约只路由，不得登记为写入者）。
     # P4：fish/game 池迁动物域容器（WildlifeState.pools），环境容器只留植被类池。
@@ -100,7 +101,7 @@ STATE_OWNERS: dict[str, set[str]] = {
 
 # 子容器归属（P1）：显式写死，字段被搬到错误的容器会在这里失败。
 ENVIRONMENT_FIELDS = {
-    "climate", "terrain_cells", "water_level_ratio", "irrigation_gear",
+    "climate", "terrain_cells", "water_level_ratio", "soil_water_mm", "irrigation_gear",
     "ecological_resources", "water_sources", "field_growth",
     "fertility_factor", "soil_quality", "vegetation_patches",
 }
@@ -507,15 +508,6 @@ GATHERING_OUTPUT_SOURCES: dict[str, set[str]] = {
     "hardwood": {"herbs_and_hardwood"},
 }
 
-# 已知未消费资源池：生成后再生但没有任何采集动作指向它。
-KNOWN_UNCONSUMED_POOLS = {"game_trail"}
-
-# 已知产出与资源池语义错配（任务号 + 计划修正阶段）。
-KNOWN_OUTPUT_SOURCE_MISMATCH = {
-    ("hunt", "meat", "low_mountain", "herbs_and_hardwood"): "P4：猎物应绑定 game_trail",
-}
-
-
 @lru_cache(maxsize=1)
 def _generated_config():
     base = load_config("brookvale-town-001")
@@ -556,9 +548,7 @@ def test_output_source_mismatch_is_tracked():
             continue
         if pool.resource_type not in expected:
             mismatches.add((action, cfg.output_field, cfg.target_node, pool.resource_type))
-    known = set(KNOWN_OUTPUT_SOURCE_MISMATCH)
-    assert mismatches - known == set(), f"新增产出/资源池语义错配：{sorted(mismatches - known)}"
-    assert known - mismatches == set(), f"错配已修正，请删除台账：{sorted(known - mismatches)}"
+    assert not mismatches, sorted(mismatches)
 
 
 def test_unconsumed_resource_pools_are_tracked():
@@ -570,12 +560,7 @@ def test_unconsumed_resource_pools_are_tracked():
         for node_id, pool in generated.resources.items()
         if not pool.restricted and node_id not in consumed
     }
-    assert unconsumed - KNOWN_UNCONSUMED_POOLS == set(), (
-        f"新增未被任何采集动作消费的资源池：{sorted(unconsumed - KNOWN_UNCONSUMED_POOLS)}"
-    )
-    assert KNOWN_UNCONSUMED_POOLS - unconsumed == set(), (
-        f"资源池已被消费，请删除台账：{sorted(KNOWN_UNCONSUMED_POOLS - unconsumed)}"
-    )
+    assert not unconsumed, sorted(unconsumed)
 
 
 def test_resource_pools_are_not_empty_at_generation():

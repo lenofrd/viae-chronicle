@@ -27,6 +27,9 @@ class XiguEventsModule:
         climate = world.state.environment.climate
         if climate is None:
             return
+        if not any(a.alive for a in world.state.human.agents.values()):
+            self._natural_hazards(world, climate)
+            return
         tuning = world.config.agents.tuning
         market = tuning.market
         market_day = tick % market.market_day_interval == market.market_day_offset
@@ -46,12 +49,15 @@ class XiguEventsModule:
                     "year": climate.year, "participants": "available_households",
                 })
 
-        self._apply_flood_damage(world, climate)
-        self._apply_drought_damage(world, climate)
-        self._apply_landslide(world, climate)
+        self._natural_hazards(world, climate)
         self._apply_wildlife_encounter(world, tick)
         if market_day:
             self._social_echoes(world, tick)
+
+    def _natural_hazards(self, world, climate) -> None:
+        self._apply_flood_damage(world, climate)
+        self._apply_drought_damage(world, climate)
+        self._apply_landslide(world, climate)
 
     def _apply_flood_damage(self, world, climate) -> None:
         if climate.season.value != "spring" or climate.precipitation_mm <= 0:

@@ -90,6 +90,22 @@ def _couple(world):
 # =========================================================================== #
 # 触发条件
 # =========================================================================== #
+def test_split_cannot_leave_assets_behind_when_wife_heads_household(world):
+    li, lin, zhou, household = _couple(world)
+    household.member_ids.remove(li.agent_id)
+    household.head_id = zhou.agent_id
+    household.grain = 126.26
+    tuning = world.config.agents.tuning
+    for name in ("first", "second"):
+        child = _add_agent(world, name, name=name, sex=AgentSex.FEMALE, age=1,
+                           household_id=household.household_id, mother_id=zhou.agent_id)
+        household.member_ids.append(child.agent_id)
+    before = household.model_dump()
+    _module(world)._settle_split(world, tuning)
+    assert household.model_dump() == before
+    assert not world.event_log.by_type("household_split")
+
+
 def test_split_requires_min_members(world):
     li, lin, zhou, household = _couple(world)
     tuning = world.config.agents.tuning
@@ -240,7 +256,8 @@ def test_split_debts_conserved_and_non_negative(world):
     household.member_ids.append(child.agent_id)
     household.debts = [
         DebtRecord(debtor_household_id="hh_test", creditor_household_id="hh_li_quan",
-                   amount=7.5, originated_tick=0, due_tick=9999),
+                   amount=7.5, originated_tick=0, due_tick=9999, origin="market_credit",
+                   resource="fish", last_collected_tick=1),
         DebtRecord(debtor_household_id="hh_test", creditor_household_id="hh_li_quan",
                    amount=1.3, originated_tick=0, due_tick=9999),
     ]
@@ -249,6 +266,9 @@ def test_split_debts_conserved_and_non_negative(world):
     payload = world.event_log.by_type("household_split")[-1]["payload"]
     new_hh = world.state.human.households[payload["new_household_id"]]
     assert household.debt + new_hh.debt == pytest.approx(before)
+    assert new_hh.debts[0].origin == "market_credit"
+    assert new_hh.debts[0].resource == "fish"
+    assert new_hh.debts[0].last_collected_tick == 1
     assert household.debt >= 0 and new_hh.debt >= 0
     assert payload["debts_before"] == pytest.approx(before)
     assert payload["source_debts_after"] + payload["new_debts"] == pytest.approx(before)

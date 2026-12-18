@@ -25,7 +25,7 @@ from vale.core.calendar import (
 from vale.core.snapshots import ClimateSnapshot
 from vale.core.world import PHASE_NATURAL
 from vale.config.schema.natural_params import DroughtState, IrrigationGear, Season, WeatherType
-from vale.domains.environment.hydrology import regenerate_water_sources
+from vale.domains.environment.hydrology import advance_catchment, regenerate_water_sources
 
 # weather_trend_window 地点参数缺失，使用默认值 7，待确认
 DEFAULT_TREND_WINDOW = 7
@@ -65,6 +65,7 @@ class ClimateModule:
         # rng 只需提供 random() 与 uniform(a, b)；默认用独立 Random 实例
         self.rng = rng if rng is not None else random.Random()
         self.trend_window = trend_window
+        self._mean_slope = None
 
     # ------------------------------------------------------------------
     # 初始化（首次 step 时从配置载入初始状态）
@@ -230,22 +231,29 @@ class ClimateModule:
 
         # 8. 任务30：水文演化（确定性，随当日降水）
         self._evolve_hydrology(world, cfg, precip)
-        # P3a：按最新水位为水源补水（水源库存归环境域，结算在 domains.environment.hydrology，P3c）
-        regenerate_water_sources(world)
+        if cfg.hydrology_evolution.catchment is None or not world.config.terrain:
+            regenerate_water_sources(world)
 
     # ------------------------------------------------------------------
     def _evolve_hydrology(self, world, cfg, precip_mm: float) -> None:
         """单点水位演化 + 灌溉档派生；仅在数值变化时写事件（004 §2.7）。"""
         evo = cfg.hydrology_evolution
         before = float(world.state.environment.water_level_ratio)
-        if precip_mm >= evo.soak_threshold_mm:
+        if evo.catchment is not None and world.config.terrain:
+            if self._mean_slope is None:
+                cells = world.config.terrain
+                self._mean_slope = sum(c.slope for c in cells) / len(cells)
+            after = advance_catchment(world, evo.catchment, self._mean_slope, precip_mm)
+            reason = "catchment"
+        elif precip_mm >= evo.soak_threshold_mm:
             # 有效降水按「到满水位的剩余空间」补水：避免常年封顶 1.0，使水位随旱涝摆动
             after = before + evo.recharge_per_mm * precip_mm * (1.0 - before)
             reason = "rain"
         else:
             after = before - evo.dry_loss_per_day
             reason = "dry"
-        after = round(max(0.0, min(1.0, after)), 6)
+        if reason != "catchment":
+            after = round(max(0.0, min(1.0, after)), 6)
         prev_gear = world.state.environment.irrigation_gear
         gear = self._classify_irrigation(after, evo.gear_thresholds)
         world.state.environment.water_level_ratio = after

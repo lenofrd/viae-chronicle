@@ -3,12 +3,27 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
+from hashlib import blake2b
 import math
 from typing import Optional
 
 from vale.config.schema.natural_params import Season, WeatherType
 from vale.domains.society.households import home_node_of, living_households
 from vale.domains.society.state import AgentState, HouseholdState
+
+@lru_cache(maxsize=4096)
+def drive(seed: int, uid: str) -> float:
+    """Stable personal disposition in [-1, 1), independent of age and the action RNG."""
+    key = f"drive/{seed}/{uid}".encode()
+    return int.from_bytes(blake2b(key, digest_size=8).digest(), "big") / 2**63 - 1
+
+
+def expectation(samples, day, prior, half_life):
+    """Four prior attempts plus the actor's own time-discounted catch fractions."""
+    weights = [2 ** ((tick - day) / half_life) for tick, _ in samples]
+    return (4 * prior + sum(w * share for w, (_, share) in zip(weights, samples))) / (4 + sum(weights))
+
 
 @dataclass
 class Perception:
@@ -18,6 +33,8 @@ class Perception:
     is_raining: bool
     season: Season
     work_field_growth: float
+    expected_return_ratio: dict[str, float] = field(default_factory=dict)
+    economy_factor: float = 1.0
     work_field_season_labor_remaining: Optional[float] = None
     lender_node: str = ""
     # 可选债权家庭（存粮 ≥ 借出量的最富其他家庭）；None 表示无人可借 → borrow 不可行
@@ -26,8 +43,10 @@ class Perception:
     food_creditor_resource: Optional[str] = None
     food_lender_node: str = ""
     # 004：当前位置 → 各候选目标的单程 TU（日内 location 真实化，计距基点由家改为当前位置）；
-    # 打分/执行时往返 = 2 × 单程（C1 往返语义保留）。
+    # 首次出行预留返程。途中改道只补足新路线比直接回家多出的时间。
     distance_from_location: dict[str, float] = field(default_factory=dict)
+    distance_to_home: dict[str, float] = field(default_factory=dict)
+    return_reserved: float = 0.0
     # 自己的 work_node 是否为田地：非田地节点（如集市）不允许 farm/harvest，避免"在广场种粮"
     work_node_is_field: bool = True
     # 能否进食（任务12 D9）：家庭有任一可食食物
@@ -59,6 +78,15 @@ class Perception:
     courtship_distance: float = 0.0
     can_conceive: bool = False
     birth_resource_factor: float = 0.0
+
+    def travel_cost(self, target: str) -> float:
+        if not target:
+            return float("inf")
+        outward = self.distance_from_location.get(target, float("inf"))
+        if not self.return_reserved:
+            return 2 * outward
+        back = self.distance_to_home.get(target, float("inf"))
+        return max(0.0, outward + back - self.return_reserved)
 
 def select_creditor(
     world,

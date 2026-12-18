@@ -106,6 +106,7 @@ class EconomyProjection(SocietyProjectionBase):
         resource = payload.get("resource") or payload.get("debt_type") or "grain"
         debtor_hh.debts.append(
             DebtRecord(
+                debt_id=payload.get("debt_id"),
                 debtor_household_id=debtor_hh.household_id,
                 creditor_household_id=creditor_hh_id,
                 amount=max(0.0, round(float(payload.get("amount", 0.0)), 2)),
@@ -130,7 +131,12 @@ class EconomyProjection(SocietyProjectionBase):
         creditor_hh = self._hh_for(creditor_id, payload)
         creditor_hh_id = payload.get("creditor_household_id") or creditor_hh.household_id
         resource = payload.get("resource") or payload.get("debt_type") or "grain"
-        self._reduce_debt(debtor_hh, creditor_hh_id, float(payload.get("amount", 0.0)), resource)
+        self._reduce_debt(debtor_hh, creditor_hh_id, float(payload.get("amount", 0.0)), resource, debt_id=payload.get("debt_id"))
+        if payload.get("debt_id") and ("amount_paid" in payload or payload.get("source") == "debt_dispute"):
+            rec = self._find_record(debtor_hh, creditor_hh_id, resource, payload["debt_id"])
+            if rec is not None:
+                rec.overdue = True
+                rec.last_collected_tick = tick
         for side, agent_key in (("debtor", "debtor_id"), ("creditor", "creditor_id")):
             key = f"{side}_{resource}_after"
             if key in payload and payload[key] is not None:
@@ -146,7 +152,12 @@ class EconomyProjection(SocietyProjectionBase):
         creditor_hh = self._hh_for(creditor_id, payload)
         creditor_hh_id = payload.get("creditor_household_id") or creditor_hh.household_id
         resource = payload.get("resource", "grain")
-        self._reduce_debt(debtor_hh, creditor_hh_id, float(payload.get("amount_paid", 0.0)), resource)
+        self._reduce_debt(debtor_hh, creditor_hh_id, float(payload.get("amount_paid", 0.0)), resource, debt_id=payload.get("debt_id"))
+        if payload.get("debt_id") and ("amount_paid" in payload or payload.get("source") == "debt_dispute"):
+            rec = self._find_record(debtor_hh, creditor_hh_id, resource, payload["debt_id"])
+            if rec is not None:
+                rec.overdue = True
+                rec.last_collected_tick = tick
         for side, agent_key in (("debtor", "debtor_id"), ("creditor", "creditor_id")):
             key = f"{side}_{resource}_after"
             if key in payload and payload[key] is not None:
@@ -166,11 +177,20 @@ class EconomyProjection(SocietyProjectionBase):
                 or self._hh_for(creditor_id, payload).household_id
             )
         for rec in debtor_hh.debts:
+            if payload.get("debt_id") and rec.debt_id != payload["debt_id"]:
+                continue
+            if payload.get("resource") and rec.resource != payload["resource"]:
+                continue
             if creditor_hh_id is None or rec.creditor_household_id == creditor_hh_id:
                 rec.overdue = True
+                rec.last_collected_tick = tick
 
     def _on_debt_collection_attempt(self, payload: dict, tick: int) -> None:
-        return
+        home = self.state.human.households.get(payload.get("debtor_household_id"))
+        if home is not None and payload.get("debt_id"):
+            rec = self._find_record(home, payload["creditor_household_id"], payload["resource"], payload["debt_id"])
+            if rec is not None:
+                rec.last_collected_tick = tick
 
     def _on_debt_forgiven(self, payload: dict, tick: int) -> None:
         debtor_id = payload.get("debtor_id")
@@ -182,7 +202,7 @@ class EconomyProjection(SocietyProjectionBase):
             payload.get("creditor_household_id")
             or self._hh_for(creditor_id, payload).household_id
         )
-        self._reduce_debt(debtor_hh, creditor_hh_id, float(payload.get("amount", 0.0)), payload.get("resource", "grain"))
+        self._reduce_debt(debtor_hh, creditor_hh_id, float(payload.get("amount", 0.0)), payload.get("resource", "grain"), debt_id=payload.get("debt_id"))
 
     def _on_debt_transferred(self, payload: dict, tick: int) -> None:
         from_id = payload.get("from_id")
@@ -204,7 +224,10 @@ class EconomyProjection(SocietyProjectionBase):
             debtor_hh = self.state.human.households.get(debtor_household_id)
             if debtor_hh is None:
                 return
-            self._reduce_debt(debtor_hh, from_hh.household_id, amount, payload.get("resource", "grain"))
+            self._reduce_debt(debtor_hh, from_hh.household_id, amount, payload.get("resource", "grain"), debt_id=payload.get("debt_id"))
+            if "record_after" in payload:
+                debtor_hh.debts.append(DebtRecord.model_validate(payload["record_after"]))
+                return
             debtor_hh.debts.append(
                 DebtRecord(
                     debtor_household_id=debtor_hh.household_id,
@@ -216,7 +239,10 @@ class EconomyProjection(SocietyProjectionBase):
                 )
             )
             return
-        self._reduce_debt(from_hh, creditor_hh_id, amount, payload.get("resource", "grain"))
+        self._reduce_debt(from_hh, creditor_hh_id, amount, payload.get("resource", "grain"), debt_id=payload.get("debt_id"))
+        if "record_after" in payload:
+            to_hh.debts.append(DebtRecord.model_validate(payload["record_after"]))
+            return
         to_hh.debts.append(
             DebtRecord(
                 debtor_household_id=to_hh.household_id,
@@ -240,14 +266,14 @@ class EconomyProjection(SocietyProjectionBase):
             ).household_id
         if creditor_household_id is None:
             return
-        self._reduce_debt(debtor_hh, creditor_household_id, float(payload.get("amount", 0.0)), payload.get("resource", "grain"))
+        self._reduce_debt(debtor_hh, creditor_household_id, float(payload.get("amount", 0.0)), payload.get("resource", "grain"), debt_id=payload.get("debt_id"))
 
     def _on_debt_deferred(self, payload: dict, tick: int) -> None:
         debtor_hh = self.state.human.households.get(payload.get("debtor_household_id") or "")
         creditor_hh_id = payload.get("creditor_household_id")
         if debtor_hh is None or not creditor_hh_id:
             return
-        rec = self._find_record(debtor_hh, creditor_hh_id, payload.get("resource"))
+        rec = self._find_record(debtor_hh, creditor_hh_id, payload.get("resource"), debt_id=payload.get("debt_id"))
         if rec is None:
             return
         rec.due_tick = int(payload.get("new_due_tick", tick))
@@ -260,7 +286,7 @@ class EconomyProjection(SocietyProjectionBase):
         creditor_hh_id = payload.get("creditor_household_id")
         if debtor_hh is None or not creditor_hh_id:
             return
-        rec = self._find_record(debtor_hh, creditor_hh_id)
+        rec = self._find_record(debtor_hh, creditor_hh_id, debt_id=payload.get("debt_id"))
         if rec is not None:
             rec.dispute_started_tick = tick
 

@@ -1,7 +1,5 @@
 """隔离实验：比较常规规则与无运输成本的提前互济。只用内存库，不生成正式存档。"""
-import argparse
 from collections import Counter
-import json
 import math
 
 from vale.core.config_loader import LoadedConfig, load_config
@@ -61,7 +59,7 @@ def redistribute(homes, need, fields):
     return moved
 
 
-def simulate(seed, days, share, *, policy=None):
+def simulate(seed, days, share, *, policy=None, audit=None):
     config = town(seed)
     log = EventLog()
     modules = full_modules(seed)
@@ -105,12 +103,17 @@ def simulate(seed, days, share, *, policy=None):
                     raise ValueError("food balance mismatch")
             if policy is not None:
                 policy(w, homes, need)
+        if audit is not None and not audit.balances:
+            audit.snapshot(w, w.current_tick - 1)
         original(w)
 
     agent.step = observe
     try:
         for _ in range(days):
+            day = world.current_tick
             run_tick(world)
+            if audit is not None:
+                audit.snapshot(world, day)
         errors = log.by_type("agent_error") + log.by_type("module_error")
         if errors:
             raise RuntimeError(errors[0])
@@ -128,11 +131,3 @@ def simulate(seed, days, share, *, policy=None):
         return result
     finally:
         log.close()
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--seed", type=int, default=20261118)
-    parser.add_argument("--days", type=int, default=720)
-    parser.add_argument("--share", action="store_true")
-    print(json.dumps(simulate(**vars(parser.parse_args())), ensure_ascii=False))

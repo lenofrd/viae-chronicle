@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime
 import json
 import sqlite3
+from contextlib import contextmanager
 from typing import Any, Optional
 
 
@@ -49,14 +50,25 @@ class EventLog:
         if not event_type:
             raise ValueError("event 'event_type' must not be empty")
 
-        payload_json = json.dumps(payload or {}, ensure_ascii=False)
+        payload_json = json.dumps(payload or {}, ensure_ascii=False, allow_nan=False)
         created_at = datetime.datetime.now().isoformat(timespec="seconds")
+        standalone = not self.conn.in_transaction
         cur = self.conn.execute(
             "INSERT INTO events (tick, event_type, payload, created_at) VALUES (?, ?, ?, ?)",
             (tick, event_type, payload_json, created_at),
         )
-        self.conn.commit()
+        if standalone:
+            self.conn.commit()
         return int(cur.lastrowid)
+
+    @contextmanager
+    def batch(self):
+        """Commit a complete simulation step together, preserving event order."""
+        if self.conn.in_transaction:
+            raise RuntimeError("event batch already in progress")
+        with self.conn:
+            self.conn.execute("BEGIN")
+            yield
 
     # ------------------------------------------------------------------
     # read

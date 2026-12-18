@@ -17,6 +17,31 @@ from vale.domains.society.agents.production import _node_crop_type, _target_node
 from vale.domains.society.community import environmental_injury_multiplier, fatigue_efficiency
 
 
+def plan_meal(stocks: list[tuple[str, float]], cost: float) -> tuple[dict[str, float], float]:
+    """Compute all closing balances before changing the household or relieving hunger."""
+    available = dict(stocks)
+    if len(stocks) != len(available) or any(
+        not math.isfinite(v) or v < 0 for v in (*available.values(), cost)
+    ):
+        raise ValueError("invalid meal ledger")
+    whole = next((key for key, value in stocks if value >= cost), None)
+    remaining = cost
+    changes = {}
+    for key, value in stocks:
+        if whole is not None and key != whole:
+            continue
+        taken = min(value, remaining)
+        changes[key] = round(value - taken, 2)
+        remaining = round(remaining - taken, 2)
+        if remaining == 0:
+            break
+    paid = sum(round(available[k] * 100) - round(v * 100) for k, v in changes.items())
+    due = min(round(cost * 100), sum(round(v * 100) for v in available.values()))
+    if paid != due or paid != round((cost - remaining) * 100):
+        raise ValueError("unbalanced meal")
+    return changes, (cost - remaining) / cost if cost else 0.0
+
+
 class ActionMixin:
 
     def _execute(
@@ -43,12 +68,14 @@ class ActionMixin:
         household = household_of(world, agent)
         work_node = work_node_of(world, agent)
         crop = _node_crop_type(world, work_node) if action == "harvest" else None
-        one_way = p.distance_from_location.get(target, 0.0)
+        origin = agent.location
+        round_trip = p.travel_cost(target)
         if action == "construct":
             expected_target = p.construction_target_node
-            if not expected_target or target != expected_target or not math.isfinite(one_way):
+            if not expected_target or target != expected_target or not math.isfinite(round_trip):
                 raise ValueError("construction parcel must resolve to a reachable spatial node")
-        round_trip = one_way * 2.0
+        if not math.isfinite(round_trip):
+            raise ValueError(f"unreachable {action} target: {target}")
         if tu_spent is None:
             # 直接调用与日内调度保持同一口径：疲劳延长劳动时间，不减少单次工作产出。
             labor_tu = self._tu_cost_of(action, act)
@@ -63,6 +90,13 @@ class ActionMixin:
         labor_stamina = self._labor_stamina(action, act)
 
         hunger_before = agent.hunger
+        reusable_idle = 0.0
+        if idle:
+            recovery = float(
+                tu_spent >= 1.0 - 1e-9
+                and agent.stamina < self._stamina_cap(agent, tuning) - 1e-9
+            )
+            reusable_idle = max(0.0, tu_spent - recovery)
         household_inv_before = inventory_of(world, agent, list(tuning.market.trade_values))
         grain_before = household.grain
         coin_before = household.coin
@@ -82,7 +116,6 @@ class ActionMixin:
         fed_by = "self"
         if action == "eat":
             # D9 改写：直接消费家庭库存（未成年人不再从父母个人账户转账）
-            agent.hunger = max(0.0, agent.hunger - phys.eat_hunger_reduction)
             # 阶段三第2轮：未成年人单次进食按 consumption.minor_food_share 扣减库存；
             # 成年恒为 1.0（与既有行为一致）。饥饿降低量、评分、其他消费逻辑均不变。
             share = (
@@ -90,18 +123,13 @@ class ActionMixin:
                 if age_years(agent.birth_tick, world.current_tick) < tuning.dependency.max_age
                 else 1.0
             )
-            cost = phys.eat_grain_cost * share
-            available = sum(getattr(household, f, 0.0) for f in phys.food_fields)
-            if available >= cost:
-                for f in phys.food_fields:
-                    stock = getattr(household, f, 0.0)
-                    if stock >= cost:
-                        setattr(household, f, round(stock - cost, 2))
-                        break
-            else:
-                # 存量不足：吃尽家庭现有食物（不产生负数，不跨家庭转账）
-                for f in phys.food_fields:
-                    setattr(household, f, 0.0)
+            cost = round(phys.eat_grain_cost * share, 2)
+            changes, portion = plan_meal(
+                [(field, getattr(household, field)) for field in phys.food_fields], cost
+            )
+            for field, after in changes.items():
+                setattr(household, field, after)
+            agent.hunger = max(0.0, agent.hunger - phys.eat_hunger_reduction * portion)
             guardian = self._guardian(world, agent, tuning)
             if guardian is not None:
                 fed_by = guardian.name  # 仅叙事：实际照料者
@@ -111,7 +139,8 @@ class ActionMixin:
                 household.water = round(max(0.0, household.water - per_meal), 2)
         elif action == "rest":
             # 004：rest 与闲时均 1 TU 回满（旧 rest_stamina_recovery 线性回复已废弃，劳逸比 4:1）
-            agent.stamina = self._stamina_cap(agent, tuning)
+            if tu_spent >= 1.0 - 1e-9:
+                agent.stamina = self._stamina_cap(agent, tuning)
         elif action == "farm":
             # 每季每块田有显式劳动预算；效率低的人仍完成相同工作单元，但占用更多 TU。
             season_key = p.season.value if hasattr(p.season, "value") else str(p.season)
@@ -177,6 +206,7 @@ class ActionMixin:
                 due_tick = world.current_tick + tuning.debt.due_days
                 household.debts.append(
                     DebtRecord(
+                        debt_id=self._next_debt_id(world.current_tick),
                         debtor_household_id=household.household_id,
                         creditor_household_id=creditor_hh.household_id,
                         amount=amount,
@@ -190,6 +220,7 @@ class ActionMixin:
                     world.current_tick,
                     "debt_formed",
                     {
+                        "debt_id": household.debts[-1].debt_id,
                         "creditor_id": creditor_head.agent_id if creditor_head else creditor_hh.household_id,
                         "creditor_name": creditor_name,
                         "debtor_id": agent.agent_id,
@@ -227,6 +258,7 @@ class ActionMixin:
                     due_tick = world.current_tick + tuning.debt.due_days
                     household.debts.append(
                         DebtRecord(
+                            debt_id=self._next_debt_id(world.current_tick),
                             debtor_household_id=household.household_id,
                             creditor_household_id=creditor_hh.household_id,
                             amount=amount,
@@ -241,6 +273,7 @@ class ActionMixin:
                         world.current_tick,
                         "debt_formed",
                         {
+                            "debt_id": household.debts[-1].debt_id,
                             "creditor_id": creditor_head.agent_id if creditor_head else creditor_hh.household_id,
                             "creditor_name": creditor_head.name if creditor_head else creditor_hh.household_id,
                             "debtor_id": agent.agent_id,
@@ -289,6 +322,8 @@ class ActionMixin:
         # 004：日内位置真实化——动作结束停在目标节点；日末回家由 step 统一归位（C1）
         # 取水动作代表到井取水并把水带回家；往返 TU 已计入动作成本。
         agent.location = home_node_of(world, agent) if action == "collect_water" else target
+        self._return_reserved[agent.agent_id] = self._spatial.travel_tu(agent.location, household.home_node)
+        self._available_tu[agent.agent_id] = tu_remaining + reusable_idle
 
         # 快照投影：最近动作（事件溯源的镜像，便于 CLI 查询）
         agent.last_action = action
@@ -307,6 +342,11 @@ class ActionMixin:
                 "action": action,
                 "household_role": self._daily_task_assignments.get(agent.agent_id),
                 "work_node": work_node,
+                "origin_node": origin,
+                "home_node": household.home_node,
+                "location_after": agent.location,
+                "return_reserved_tu": round(self._return_reserved[agent.agent_id], 3),
+                "uncommitted_idle_tu": round(reusable_idle, 3),
                 "target_node": target,
                 # 004 日内字段：序号 1 起；旧库缺字段时观察层按默认 slot=1 降级
                 "slot": slot,
@@ -345,6 +385,8 @@ class ActionMixin:
                 "weather": p.weather.value,
             },
         )
+        if action == "collect_water" and self._well_visits is not None:
+            self._well_visits += 1
 
     def _execute_court(self, world, agent: AgentState, p: Perception,
                        tuning: AgentTuning) -> None:
@@ -390,8 +432,10 @@ class ActionMixin:
         season_key = p.season.value if hasattr(p.season, "value") else str(p.season)
         season_mult = cfg.season_modifier.get(season_key, 1.0)
         weather_mult = cfg.bad_weather_success_mult if p.is_raining else 1.0
-        success_rate = min(1.0, cfg.base_success_rate * season_mult * weather_mult)
+        encounter = ResourceService.encounter_factor(world, cfg.target_node)
+        success_rate = min(1.0, cfg.base_success_rate * encounter * season_mult * weather_mult)
         success = self.rng.random() < success_rate
+        failure_reason = "unsuccessful_attempt"
         amount = cfg.output_amount
         if success:
             # P3b：采集改走 ResourceService（环境域校验额度与存量，先事件后投影）
@@ -402,15 +446,25 @@ class ActionMixin:
             )
             if granted <= 0:
                 success = False
+                failure_reason = "zero_request"
+                if amount > 0:
+                    refusal = world.event_log.by_type_at_tick("resource_harvest_refused", world.current_tick)[-1]
+                    failure_reason = refusal["payload"]["reason"]
             else:
                 amount = granted
 
+        experience = {}
+        if cfg.memory_half_life_days and cfg.output_amount > 0:
+            portion = amount / cfg.output_amount if success else 0.0
+            agent.record_gather(action, world.current_tick, portion)
+            experience["observed_portion"] = portion
         if success:
             setattr(household, out_field, round(out_before + amount, 2))
             world.event_log.append(
                 world.current_tick,
                 "gather_success",
                 {
+                    **experience,
                     "agent_id": agent.agent_id,
                     "agent_name": agent.name,
                     "household_id": household.household_id,
@@ -428,16 +482,13 @@ class ActionMixin:
                 world.current_tick,
                 "gather_fail",
                 {
+                    **experience,
                     "agent_id": agent.agent_id,
                     "agent_name": agent.name,
                     "household_id": household.household_id,
                     "action": action,
                     "resource_node": cfg.target_node,
-                    "reason": (
-                        "resource_depleted"
-                        if ResourceService.is_resource_node(world, cfg.target_node)
-                        else "未获猎物"
-                    ),
+                    "reason": failure_reason,
                     "success_rate": round(success_rate, 3),
                 },
             )
@@ -546,6 +597,7 @@ class ActionMixin:
                 world.current_tick,
                 "debt_repaid",
                 {
+                    "debt_id": rec.debt_id,
                     "creditor_id": creditor_head.agent_id if creditor_head else creditor_hh.household_id,
                     "creditor_name": creditor_head.name if creditor_head else creditor_hh.household_id,
                     "debtor_id": agent.agent_id,

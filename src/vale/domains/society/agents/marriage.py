@@ -33,11 +33,14 @@ class MarriageMixin:
         age = age_years(agent.birth_tick, world.current_tick)
         if age < m.min_age or agent.health < m.min_health:
             return False
+        return self._marital_status_allows(world, agent, tuning)
+
+    def _marital_status_allows(self, world, agent: AgentState, tuning: AgentTuning) -> bool:
         if agent.spouse_id is None:
             return True
         # 鳏寡再婚：配偶已死且允许再婚
         spouse = world.state.human.agents.get(agent.spouse_id)
-        return m.remarriage_allowed and (spouse is None or not spouse.alive)
+        return tuning.marriage.remarriage_allowed and (spouse is None or not spouse.alive)
 
     def _is_close_kin(self, a: AgentState, b: AgentState) -> bool:
         """D15：禁止亲子、同父、同母婚配。"""
@@ -61,12 +64,20 @@ class MarriageMixin:
             return None
         home = home_node_of(world, agent)
         best: Optional[tuple[float, str, AgentState]] = None
-        for other in living_agents(world.state.human.agents):
-            if other.agent_id == agent.agent_id:
+        for other_id in sorted(agent.acquaintances):
+            if other_id == agent.agent_id or other_id not in world.state.human.agents:
                 continue
+            view = social.get_social_view(world.state, agent.agent_id, other_id,
+                                          world.current_tick, tuning.social.acquaintance_ttl)
+            if not view["known"]:
+                continue
+            other = world.state.human.agents[other_id]
             if not m.allow_same_sex and other.sex == agent.sex:
                 continue
-            if not self._marriage_eligible(world, other, tuning):
+            # The other person's health and ability to respond are checked at settlement.
+            if not other.alive or age_years(other.birth_tick, world.current_tick) < m.min_age:
+                continue
+            if not self._marital_status_allows(world, other, tuning):
                 continue
             if m.forbid_close_kin and self._is_close_kin(agent, other):
                 continue
@@ -108,10 +119,7 @@ class MarriageMixin:
                     continue
                 view_ab, view_ba = self._marriage_acquaintance_views(world, a, b, tuning)
                 if not view_ab["known"] or not view_ba["known"]:
-                    # 同镇通婚：单镇世界无外部婚源，认知边缺失但家距在婚配半径内的
-                    # 适婚者亦可成婚；事件如实记录 known=False（level=same_town）
-                    view_ab = {"level": "same_town", "known": False}
-                    view_ba = {"level": "same_town", "known": False}
+                    continue
                 candidates.append((dist, a.agent_id, b.agent_id, a, b))
         candidates.sort(key=lambda x: (x[0], x[1], x[2]))
 
@@ -210,6 +218,8 @@ class MarriageMixin:
             if math.isinf(dist) or dist > m.max_distance_tu:
                 continue
             view_ab, view_ba = self._marriage_acquaintance_views(world, a, b, tuning)
+            if not view_ab["known"] or not view_ba["known"]:
+                continue
             settled.update((a_id, b_id))
             self._finalize_marriage(world, a, b, dist, view_ab, view_ba, tuning)
         offers.clear()

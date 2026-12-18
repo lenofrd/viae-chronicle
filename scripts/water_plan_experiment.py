@@ -1,9 +1,7 @@
 """隔离对照：家庭按实际用餐频率、井距和可能新增人口规划冬季用水。"""
-import argparse
 from collections import Counter, defaultdict, deque
 import json
 
-from scripts.food_experiment import simulate
 from scripts.winter_experiment import WinterTrial
 from vale.core.calendar import DAYS_PER_YEAR
 from vale.domains.society.agents.demographics import age_years
@@ -148,11 +146,3 @@ class WaterTrial(WinterTrial):
                     children={k: deaths.get(k) for k in self.children},
                     focus_children=[k for k, h in self.children.items() if h == FOCUS],
                     forecasts=self.records)
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["base", "fixed", "plan"])
-    parser.add_argument("--seed", type=int, default=20261118)
-    args = parser.parse_args()
-    print(json.dumps(simulate(args.seed, 720, False, policy=WaterTrial(args.mode)), ensure_ascii=False))

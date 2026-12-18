@@ -77,6 +77,7 @@ class EnvironmentState(BaseModel):
     # 任务30：水文单点状态（004 §2.7）。水位比例 0–1（1 = 基准）；
     # 灌溉档取 abundant/low/scarce/dry，由 ClimateModule 按配置阈值派生。
     water_level_ratio: float = Field(default=0.6, ge=0, le=1)
+    soil_water_mm: float | None = Field(default=None, ge=0)
     irrigation_gear: str = Field(default="low")
     # 生态资源库存（植被类池）由 EcologyModule 写事件、WorldState 保存可重放投影；
     # 鱼/猎物池在 WildlifeState.pools（2026-11-21 裁决：动物存量归动物域）。

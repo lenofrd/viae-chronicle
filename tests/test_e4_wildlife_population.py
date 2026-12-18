@@ -296,6 +296,26 @@ def test_population_state_invariants(e4_world):
 # --------------------------------------------------------------------------- #
 # 3. 取食守恒：wildlife 请求量 == 植被被扣减量（单向契约）
 # --------------------------------------------------------------------------- #
+def test_competing_species_share_one_daily_forage_limit(e4_world):
+    world, log, config = e4_world
+    run_tick(world)
+    module = next(m for m in world.modules if m.name == "wildlife_population")
+    params = config.wildlife_params.model_copy(update={"forage_seed_share": 0.1})
+    for patch in world.state.environment.vegetation_patches.values():
+        patch.biomass = 0.01
+    module._forage(world, params)
+    by_patch = {}
+    for event in log.by_type_at_tick("wildlife_fed", world.current_tick):
+        p = event["payload"]
+        by_patch.setdefault(p["patch_id"], []).append(p)
+    assert any(len(group) >= 2 for group in by_patch.values())
+    for group in by_patch.values():
+        total = sum(p["demand"] for p in group)
+        assert sum(p["granted"] for p in group) == pytest.approx(min(total, 0.001))
+        for p in group:
+            assert p["granted"] == pytest.approx(min(1, 0.001 / total) * p["demand"], abs=2e-6)
+
+
 def test_forage_conservation(e4_world):
     world, log, _ = e4_world
     _advance(world, 10)
@@ -433,10 +453,27 @@ def test_replay_restores_population_state(e4_world):
         assert rp.energy_ratio == pytest.approx(lp.energy_ratio, abs=1e-6), (
             f"{uid} energy: live={lp.energy_ratio} replay={rp.energy_ratio}"
         )
-        # age_progress 是成熟进度中间量：仅跨成熟阈值（wildlife_matured）才进事件流
-        # 并被重置为 0；中间累积值不进事件流（其离散效果由 matured 表达），
-        # 故回放只校验边界，不逐值断言。
+        assert rp.cohorts == lp.cohorts
+        assert rp.age_progress == lp.age_progress
         assert 0.0 <= rp.age_progress < 1.0
+
+
+def test_overlapping_broods_do_not_mature_on_the_same_day(e4_world):
+    world, log, config = e4_world
+    _advance(world, 1)
+    module = next(m for m in world.modules if m.name == "wildlife_population")
+    pop = next(iter(world.state.wildlife.populations.values()))
+    pop.cohorts = {60: 4, 90: 3}
+    pop.juveniles = 7
+    start = pop.adults
+    pop.lose_young(1)
+    world.current_tick = 60
+    module._mature(world, config.wildlife_params)
+    assert (pop.adults, pop.juveniles, pop.cohorts) == (start + 4, 2, {90: 2})
+    world.current_tick = 90
+    module._mature(world, config.wildlife_params)
+    assert (pop.adults, pop.juveniles, pop.cohorts) == (start + 6, 0, {})
+    assert [e["count"] for e in _events(log, "wildlife_matured")] == [4, 2]
 
 
 # --------------------------------------------------------------------------- #

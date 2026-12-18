@@ -14,6 +14,9 @@
 
 from __future__ import annotations
 
+from collections import Counter
+from math import floor
+
 from vale.contracts.impacts import ForageImpact
 from vale.contracts.queries import EnvironmentQuery
 from vale.core.world import PHASE_WILDLIFE, World
@@ -65,6 +68,7 @@ class WildlifePopulationModule:
         self._next_breeding: dict[str, int] = {}
         self._death_acc: dict[str, float] = {}
         self._death_acc_juv: dict[str, float] = {}
+        self._encounters: dict[tuple[str, str], float] = {}
 
     # ------------------------------------------------------------------
     # step 入口
@@ -160,6 +164,8 @@ class WildlifePopulationModule:
         self._natural_death(world, params, season)
         self._diffuse(world, params)
         self._predate(world, params)
+        for pop in world.state.wildlife.populations.values():
+            pop.update_age(world.current_tick, params.species[pop.species_id].maturity_ticks)
 
     # ------------------------------------------------------------------
     # 1. 迁徙（季节边界事件）
@@ -179,7 +185,7 @@ class WildlifePopulationModule:
                 loss = int(pop.adults * (1.0 - sp.migration_survival_ratio))
                 if loss > 0:
                     pop.adults = max(0, pop.adults - loss)
-                    self._emit_died(world, pop, "migration", loss, 0, 0)
+                    self._emit_died(world, pop, "migration", loss, loss, 0)
                 self._set_activity(world, pop, ActivityState.ACTIVE, new_season, "in")
 
     def _set_activity(self, world, pop, new_state: ActivityState, season: str,
@@ -220,9 +226,13 @@ class WildlifePopulationModule:
     # ------------------------------------------------------------------
     def _forage(self, world: World, params) -> None:
         pops = world.state.wildlife.populations
+        demand_by_unit = {}
+        remaining = Counter()
         for uid in sorted(pops):
             pop = pops[uid]
             if pop.activity_state == ActivityState.ABSENT:
+                continue
+            if world.wildlife_species_catalog.species[pop.species_id].diet == "carnivore":
                 continue
             headcount = pop.adults + pop.juveniles
             if headcount <= 0:
@@ -232,9 +242,21 @@ class WildlifePopulationModule:
                 pop.adults * sp.intake_kg_per_day
                 + pop.juveniles * sp.intake_kg_per_day * sp.juvenile_intake_ratio
             )
-            biomass = EnvironmentQuery.patch_biomass(world, pop.patch_id)
-            available = biomass * params.forage_seed_share
-            requested = round(min(demand, available), 6)
+            demand_by_unit[uid] = round(demand * 1e6)
+            remaining[pop.patch_id] += demand_by_unit[uid]
+        # One edible fraction per patch per day. Divide in millionths of a kg.
+        budget = {key: floor(EnvironmentQuery.patch_biomass(world, key) * params.forage_seed_share * 1e6)
+                  for key in remaining}
+        for uid, units in demand_by_unit.items():
+            pop = pops[uid]
+            sp = params.species[pop.species_id]
+            headcount = pop.adults + pop.juveniles
+            patch = pop.patch_id
+            allocation = min(units, units * budget[patch] // max(1, remaining[patch]))
+            remaining[patch] -= units
+            budget[patch] -= allocation
+            demand = units / 1e6
+            requested = allocation / 1e6
             granted = ForageImpact.forage(
                 world, pop.patch_id, requested, species_id=pop.species_id
             )
@@ -292,7 +314,7 @@ class WildlifePopulationModule:
                 if self._starvation[uid] >= sp.starvation_ticks:
                     dead_a, dead_j = pop.adults, pop.juveniles
                     pop.adults = 0
-                    pop.juveniles = 0
+                    pop.lose_young(dead_j)
                     self._starvation[uid] = 0
                     self._emit_died(world, pop, "starvation", dead_a + dead_j, dead_a, dead_j)
             else:
@@ -301,6 +323,9 @@ class WildlifePopulationModule:
     # ------------------------------------------------------------------
     # 4. 繁殖（密度抑制，不越承载）
     # ------------------------------------------------------------------
+    def _brood_count(self, pop, sp) -> int:
+        return pop.adults // 2
+
     def _breed(self, world: World, params, season: str) -> None:
         pops = world.state.wildlife.populations
         for uid in sorted(pops):
@@ -322,11 +347,13 @@ class WildlifePopulationModule:
             headcount = pop.adults + pop.juveniles
             occupy = headcount / cap
             birth_mod = max(0.0, 1.0 - occupy * sp.density_birth_decay)
-            n = int(round(sp.offspring_per_brood * birth_mod))
+            n = int(round(self._brood_count(pop, sp) * sp.offspring_per_brood * birth_mod))
             headroom = int(max(0, cap - headcount))
             n = max(0, min(n, headroom))
             if n > 0:
                 pop.juveniles += n
+                due = world.current_tick + sp.maturity_ticks
+                pop.cohorts[due] = pop.cohorts.get(due, 0) + n
                 pop.energy_ratio = round(
                     max(0.0, pop.energy_ratio - sp.breeding_energy_threshold * 0.5), 6
                 )
@@ -340,6 +367,7 @@ class WildlifePopulationModule:
                         "patch_id": pop.patch_id,
                         "species_id": pop.species_id,
                         "count": n,
+                        "maturity_tick": due,
                         "adults_after": pop.adults,
                         "juveniles_after": pop.juveniles,
                         "energy_after": pop.energy_ratio,
@@ -355,13 +383,10 @@ class WildlifePopulationModule:
             pop = pops[uid]
             if pop.juveniles <= 0:
                 continue
-            sp = params.species[pop.species_id]
-            pop.age_progress = round(pop.age_progress + 1.0 / sp.maturity_ticks, 6)
-            if pop.age_progress >= 1.0:
-                matured = pop.juveniles
+            for due in sorted(t for t in pop.cohorts if t <= world.current_tick):
+                matured = pop.cohorts.pop(due)
                 pop.adults += matured
-                pop.juveniles = 0
-                pop.age_progress = 0.0
+                pop.juveniles -= matured
                 pop.last_change_tick = world.current_tick
                 world.event_log.append(
                     world.current_tick,
@@ -371,6 +396,7 @@ class WildlifePopulationModule:
                         "patch_id": pop.patch_id,
                         "species_id": pop.species_id,
                         "count": matured,
+                        "maturity_tick": due,
                         "adults_after": pop.adults,
                         "juveniles_after": pop.juveniles,
                     },
@@ -395,7 +421,7 @@ class WildlifePopulationModule:
             self._death_acc_juv[uid] = accj - juv_dead
             if adult_dead + juv_dead > 0:
                 pop.adults -= adult_dead
-                pop.juveniles -= juv_dead
+                pop.lose_young(juv_dead)
                 pop.last_change_tick = world.current_tick
                 self._emit_died(
                     world, pop, "natural", adult_dead + juv_dead, adult_dead, juv_dead
@@ -446,7 +472,7 @@ class WildlifePopulationModule:
                 if target is not None and target.activity_state == ActivityState.ABSENT:
                     continue
                 target_count = (target.adults + target.juveniles) if target is not None else 0
-                if target_count >= nb_cap:
+                if target_count + 1 > nb_cap:
                     continue
                 pop.adults -= 1
                 if target is None:
@@ -454,7 +480,7 @@ class WildlifePopulationModule:
                         unit_id=target_id,
                         patch_id=nb,
                         species_id=pop.species_id,
-                        adults=1,
+                        adults=0,
                         juveniles=0,
                         age_progress=0.0,
                         energy_ratio=pop.energy_ratio,
@@ -474,8 +500,10 @@ class WildlifePopulationModule:
                         "wildlife_population_initialized",
                         target.model_dump(mode="json"),
                     )
-                else:
-                    target.adults += 1
+                target.energy_ratio = round(
+                    (target.energy_ratio * target_count + pop.energy_ratio) / (target_count + 1), 6
+                )
+                target.adults += 1
                 world.event_log.append(
                     world.current_tick,
                     "wildlife_diffused",
@@ -487,6 +515,7 @@ class WildlifePopulationModule:
                         "count": 1,
                         "source_adults_after": pop.adults,
                         "target_adults_after": target.adults,
+                        "target_energy_after": target.energy_ratio,
                     },
                 )
                 break
@@ -494,6 +523,23 @@ class WildlifePopulationModule:
     # ------------------------------------------------------------------
     # 8. 捕食（伯劳→雀类最小捕食；同斑及邻斑，优先吃幼体）
     # ------------------------------------------------------------------
+    def _encounter_limit(self, world, params, pred, link, scope) -> int:
+        """按可搜索栖息地的猎物占用率估算每日相遇次数，小数留给下一日。"""
+        pops = world.state.wildlife.populations
+        available = capacity = 0
+        for patch in scope:
+            capacity += _capacity(world, params, patch, link.prey)
+            prey = pops.get(unit_id(patch, link.prey))
+            if prey is not None and prey.activity_state != ActivityState.ABSENT:
+                available += prey.adults + prey.juveniles
+        if not available or not capacity:
+            return 0
+        key = pred.unit_id, link.prey
+        expected = pred.adults * link.max_prey_per_tick * min(1.0, available / capacity)
+        total = self._encounters.get(key, 0.0) + expected
+        self._encounters[key] = total - int(total)
+        return int(total)
+
     def _predate(self, world: World, params) -> None:
         pops = world.state.wildlife.populations
         for link in params.predation:
@@ -508,7 +554,12 @@ class WildlifePopulationModule:
                 scope = [pred.patch_id] + list(
                     EnvironmentQuery.patch_neighbors(world, pred.patch_id)
                 )
-                max_catch = pred.adults * link.max_prey_per_tick
+                # 同一群体跨猎物共享能量缺口，不能对每个物种重复吃满。
+                deficit = (1.0 - pred.energy_ratio) * (pred.adults + pred.juveniles)
+                if deficit <= 0 or link.energy_per_prey <= 0:
+                    continue
+                max_catch = min(self._encounter_limit(world, params, pred, link, scope),
+                                int(deficit / link.energy_per_prey + 1e-9))
                 caught = 0
                 for pid in scope:
                     if caught >= max_catch:
@@ -523,7 +574,7 @@ class WildlifePopulationModule:
                     take = min(available, max_catch - caught)
                     juv_eat = min(prey.juveniles, take)
                     adult_eat = take - juv_eat
-                    prey.juveniles -= juv_eat
+                    prey.lose_young(juv_eat)
                     prey.adults -= adult_eat
                     caught += take
                     prey.last_change_tick = world.current_tick

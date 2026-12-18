@@ -11,6 +11,8 @@ P4 起资源池按域归属：植被类池归 ``domains.environment.resources``�
 """
 from __future__ import annotations
 
+from math import floor
+
 from pydantic import BaseModel, Field
 
 # 资源类型归属（跨领域共享定义）：目录中 resource_type 命中此集合的池由
@@ -28,6 +30,8 @@ def bootstrap_pool(world, node_id: str, spec: ResourcePoolSpec) -> ResourcePoolS
     """按池目录条目建运行时池并宣告事件；字段序即 ``ResourcePoolState`` 字段序。"""
     pool = ResourcePoolState(
         resource_type=spec.resource_type,
+        density_growth=spec.density_growth,
+        density_encounter=spec.density_encounter,
         current_stock=float(spec.current_stock),
         max_stock=float(spec.max_stock),
         regeneration_per_tick=float(spec.regeneration_per_tick),
@@ -50,8 +54,11 @@ def regenerate_pool(world, pool: ResourcePoolState, node_id: str, season: str) -
         return
     before = pool.current_stock
     weight = float(pool.seasonal_weights.get(season, 1.0))
-    amount = min(max(0.0, pool.max_stock - before),
-                 max(0.0, pool.regeneration_per_tick * weight))
+    rate = pool.regeneration_per_tick
+    if pool.density_growth and pool.max_stock > 0:
+        fraction = before / pool.max_stock
+        rate *= 4 * fraction * (1 - fraction)
+    amount = min(max(0.0, pool.max_stock - before), max(0.0, rate * weight))
     if amount <= 0:
         return
     pool.current_stock = round(before + amount, 6)
@@ -77,8 +84,10 @@ def _append_refusal(world, pool: ResourcePoolState, node_id: str, requested: flo
         reason = "restricted"
     elif stock <= 0:
         reason = "stock_depleted"
-    else:
+    elif used_this_tick >= limit:
         reason = "extraction_limit"
+    else:
+        reason = "below_transfer_unit"
     world.event_log.append(world.current_tick, "resource_harvest_refused", {
         "resource_node": node_id,
         "agent_id": agent_id,
@@ -108,7 +117,8 @@ def settle_pool_harvest(world, pool: ResourcePoolState, node_id: str,
     used_this_tick = _harvested_this_tick(pool, world.current_tick)
     remaining_cap = max(0.0, pool.extraction_limit_per_tick - used_this_tick)
     stock = pool.current_stock
-    granted = min(requested, remaining_cap, max(0.0, stock))
+    # A household can receive only hundredths. Leave sub-cent stock in the pool.
+    granted = floor(min(requested, remaining_cap, max(0.0, stock)) * 100 + 1e-9) / 100
     if granted <= 0:
         _append_refusal(world, pool, node_id, requested, used_this_tick,
                         agent_id, household_id, action)
@@ -119,8 +129,8 @@ def settle_pool_harvest(world, pool: ResourcePoolState, node_id: str,
     pool.harvest_tick = world.current_tick
     pool.harvested_this_tick = round(used_this_tick + granted, 6)
     world.event_log.append(world.current_tick, "resource_harvested", {
-        "resource_node": node_id, "amount": round(granted, 3),
-        "stock_before": round(stock_before, 3),
+        "resource_node": node_id, "requested": round(requested, 6), "amount": round(granted, 6),
+        "stock_before": round(stock_before, 6),
         "stock_after": pool.current_stock,
         "harvested_this_tick": pool.harvested_this_tick,
         "harvest_tick": world.current_tick,
@@ -140,6 +150,8 @@ class ResourcePoolSpec(BaseModel):
 
     resource_id: str
     resource_type: str
+    density_growth: bool = False
+    density_encounter: bool = False
     current_stock: float = Field(default=0.0, ge=0)
     max_stock: float = Field(default=0.0, ge=0)
     regeneration_per_tick: float = Field(default=0.0, ge=0)
@@ -158,6 +170,8 @@ class ResourcePoolState(BaseModel):
     """
 
     resource_type: str
+    density_growth: bool = False
+    density_encounter: bool = False
     current_stock: float = Field(default=0.0, ge=0)
     max_stock: float = Field(default=0.0, ge=0)
     regeneration_per_tick: float = Field(default=0.0, ge=0)

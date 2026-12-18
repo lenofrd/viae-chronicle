@@ -23,7 +23,15 @@ hydrology_initial:
   water_level_ratio: 0.60      # 水位降至基准的 60%
   irrigation_gear: low         # 灌溉条件处于"偏少"档位
 
-hydrology_evolution:           # 任务30：单点水位演化（确定性，无随机）
+hydrology_evolution:           # 生成地形用流域水账，缺地形的旧地图保留单点水位
+  catchment:                  # [设计假设] 有效补给区，不代表实测地质参数
+    soil_capacity_mm: 100
+    aquifer_capacity_mm: 500
+    field_capacity_fraction: 0.5
+    evaporation_mm: 2
+    drainage_fraction: 0.05
+    baseflow_fraction: 0.006
+    water_units_per_mm: 10000
   recharge_per_mm: 0.002       # [调参] 有效降水补水系数（× 剩余水位空间 × mm）
   soak_threshold_mm: 5.0       # [调参] 有效降水阈值（低于此值按无雨日计）
   dry_loss_per_day: 0.004      # [调参] 无有效降水日的水位下降

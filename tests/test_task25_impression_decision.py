@@ -14,34 +14,15 @@
 """
 from __future__ import annotations
 
-import random
+from household_helpers import dispute_debt as _dispute_debt, single_world as _build
 
 import pytest
 
-from household_helpers import attach_test_resource_pools, hh
-from vale.core.config_loader import load_config
-from vale.core.event_log import EventLog
+from household_helpers import hh
 from vale.core.scheduler import run_tick
-from vale.domains.society.state import AcquaintanceEntry, AcquaintanceLevel, DebtRecord, MemoryEntry
-from vale.core.world import World
+from vale.domains.society.state import AcquaintanceEntry, AcquaintanceLevel, MemoryEntry
 from vale.domains.society import social
 from vale.domains.society.agents import AgentModule
-from vale.domains.environment.climate import ClimateModule
-
-
-def _build(seed: int = 0) -> World:
-    cfg = load_config("brookvale-town-001")
-    w = World(world_id=cfg.world.world_id, event_log=EventLog(":memory:"),
-              start_tick=cfg.world.start_tick, config=cfg,
-              allow_missing_dependencies=True)  # 孤立模块夹具：显式允许缺失依赖
-    attach_test_resource_pools(w)
-    w.register(ClimateModule(rng=random.Random(seed)))
-    w.register(AgentModule(rng=random.Random(seed * 7 + 13)))
-    for m in w.modules:
-        if m.name == "agents":
-            m._settle_marriage = lambda *a, **k: None  # noqa: SLF001
-            m._settle_courtship = lambda *a, **k: None  # noqa: SLF001 婚配已下沉为 court 动作
-    return w
 
 
 @pytest.fixture
@@ -58,21 +39,6 @@ def _module(world) -> AgentModule:
 def _pair(world):
     """非亲缘的 (债务方家庭, 债权方家庭)。"""
     return hh(world, world.state.human.agents["lin_yuan"]), hh(world, world.state.human.agents["li_quan"])
-
-
-def _dispute_debt(world, debtor_hh, creditor_hh, amount=6.0) -> DebtRecord:
-    tick = max(world.current_tick, 1)
-    rec = DebtRecord(
-        debtor_household_id=debtor_hh.household_id,
-        creditor_household_id=creditor_hh.household_id,
-        amount=amount,
-        originated_tick=max(tick - 20, 0),
-        due_tick=max(tick - 10, 0),
-        overdue=True,
-        origin="market_credit",
-    )
-    debtor_hh.debts.append(rec)
-    return rec
 
 
 def _seed_impression(world, outcomes: list[str]) -> str:

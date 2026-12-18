@@ -187,6 +187,7 @@ class MortalityMixin:
                     world.current_tick,
                     "debt_forgiven",
                     {
+                        "debt_id": rec.debt_id,
                         "creditor_id": creditor_agent_id,
                         "creditor_name": creditor_name,
                         "creditor_household_id": rec.creditor_household_id,
@@ -203,21 +204,16 @@ class MortalityMixin:
             moved = round(rec.amount * inh.debt_ratio, 2)
             remainder = round(rec.amount - moved, 2)
             if moved > 0:
-                heir_hh.debts.append(
-                    DebtRecord(
-                        debtor_household_id=heir_hh.household_id,
-                        creditor_household_id=rec.creditor_household_id,
-                        amount=moved,
-                        originated_tick=world.current_tick,
-                        due_tick=rec.due_tick,
-                        overdue=rec.overdue,
-                        resource=rec.resource,
-                    )
-                )
+                inherited = rec.model_copy(update={
+                    "debtor_household_id": heir_hh.household_id, "amount": moved,
+                    "dispute_started_tick": None,
+                })
+                heir_hh.debts.append(inherited)
                 world.event_log.append(
                     world.current_tick,
                     "debt_transferred",
                     {
+                        "debt_id": rec.debt_id,
                         "from_id": deceased.agent_id,
                         "from_name": deceased.name,
                         "from_household_id": deceased_hh.household_id,
@@ -228,6 +224,7 @@ class MortalityMixin:
                         "creditor_name": creditor_name,
                         "creditor_household_id": rec.creditor_household_id,
                         "amount": moved,
+                        "record_after": inherited.model_dump(),
                         "due_tick": rec.due_tick,
                         "resource": rec.resource,
                     },
@@ -237,6 +234,7 @@ class MortalityMixin:
                     world.current_tick,
                     "debt_written_off",
                     {
+                        "debt_id": rec.debt_id,
                         "creditor_id": creditor_agent_id,
                         "creditor_name": creditor_name,
                         "creditor_household_id": rec.creditor_household_id,
@@ -285,6 +283,7 @@ class MortalityMixin:
                 world.current_tick,
                 "debt_written_off",
                 {
+                    "debt_id": rec.debt_id,
                     "creditor_id": creditor_agent_id,
                     "creditor_name": creditor_name,
                     "creditor_household_id": rec.creditor_household_id,
@@ -305,6 +304,9 @@ class MortalityMixin:
         最后成员死亡才走 D10 继承/归公、债权家庭消亡处理，并写 household_dissolved。
         """
         household = household_of(world, deceased)
+        # 同日死亡先统一标记。第一笔解散清空名册，后续死者不再分配同一份遗产。
+        if not household.member_ids and household.head_id is None:
+            return
         items = self._inheritance_items(tuning)
         assets_before = _inventory(household, items)
         debts_before = len(household.debts)
@@ -398,14 +400,16 @@ class MortalityMixin:
                     kept.append(rec)
                     continue
                 debtor_head = world.state.human.agents.get(other.head_id or "")
-                if heir_hh is not None:
+                if heir_hh is not None and heir_hh.household_id != other.household_id:
                     heir_head = world.state.human.agents.get(heir_hh.head_id or "")
                     rec.creditor_household_id = heir_hh.household_id
+                    rec.dispute_started_tick = None
                     kept.append(rec)
                     world.event_log.append(
                         world.current_tick,
                         "debt_transferred",
                         {
+                            "debt_id": rec.debt_id,
                             "from_id": deceased.agent_id,
                             "from_name": deceased.name,
                             "from_household_id": dissolved.household_id,
@@ -416,6 +420,7 @@ class MortalityMixin:
                             "creditor_name": heir_head.name if heir_head is not None else heir_hh.household_id,
                             "creditor_household_id": heir_hh.household_id,
                             "debtor_household_id": other.household_id,
+                            "record_after": rec.model_dump(),
                             "amount": round(rec.amount, 2),
                             "resource": rec.resource,
                             "due_tick": rec.due_tick,
@@ -426,6 +431,7 @@ class MortalityMixin:
                         world.current_tick,
                         "debt_written_off",
                         {
+                            "debt_id": rec.debt_id,
                             "creditor_id": deceased.agent_id,
                             "creditor_name": deceased.name,
                             "creditor_household_id": dissolved.household_id,
@@ -437,7 +443,9 @@ class MortalityMixin:
                             "debtor_household_id": other.household_id,
                             "household_id": other.household_id,
                             "amount": round(rec.amount, 2),
-                            "reason": "creditor_household_dissolved",
+                            "resource": rec.resource,
+                            "reason": ("heir_is_debtor" if heir_hh is not None
+                                       else "creditor_household_dissolved"),
                         },
                     )
             other.debts = kept

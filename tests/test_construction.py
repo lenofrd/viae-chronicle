@@ -1,33 +1,14 @@
 from __future__ import annotations
 
+from household_helpers import make_world
 import pytest
 
-from vale.core.config_loader import LoadedConfig, load_config
-from vale.core.event_log import EventLog
 from vale.domains.society.state import BuildingState
 from vale.world.replay import rebuild_state
-from vale.core.world import World
 from vale.domains.society.agents import AgentModule
 from vale.domains.society.construction import advance_construction, request_building, request_repair, request_expansion, request_demolition, share_building_access, pause_construction, resume_construction, cancel_construction, abandon_construction
 from vale.domains.society.governance import cast_council_vote, propose_council_decision, register_representative
 from vale.domains.society.land import change_land_use
-from vale.world.xigu import build_xigu_agents_config, generate_xigu_town
-
-
-def make_world():
-    base = load_config("brookvale-town-001")
-    generated = generate_xigu_town(base_spatial=base.spatial)
-    config = LoadedConfig(
-        world=base.world, natural_params=base.natural_params,
-        spatial=generated.spatial,
-        agents=build_xigu_agents_config(generated, base.agents.tuning, base.agents),
-        terrain=generated.terrain,
-        resources=generated.resources,
-    )
-    log = EventLog(":memory:")
-    world = World(config.world.world_id, log, config.world.start_tick, config)
-    AgentModule()._ensure_agents(world, config.agents)
-    return world, log, config
 
 
 def approve(world, decision_id, subject, affected=(), major=True):
@@ -219,7 +200,6 @@ def test_household_can_choose_construction_as_agent_action():
         log.close()
 
 
-
 def test_repair_is_approved_multi_day_and_replayable():
     world, log, config = make_world()
     try:
@@ -257,7 +237,6 @@ def test_repair_is_approved_multi_day_and_replayable():
         assert replayed.human.buildings[building.building_id].condition == 100.0
     finally:
         log.close()
-
 
 
 def test_expansion_and_demolition_are_approved_multi_step_projects_and_replay():
@@ -311,7 +290,6 @@ def test_expansion_and_demolition_are_approved_multi_step_projects_and_replay():
         assert replayed.human.buildings[building.building_id].footprint_area == pytest.approx(before_area + 0.25)
     finally:
         log.close()
-
 
 
 def test_shared_storehouse_is_an_alternative_to_duplicate_storage_and_replays():

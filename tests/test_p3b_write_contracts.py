@@ -138,14 +138,16 @@ def test_gather_through_service_conserves_pool_and_household():
     world = _sim()
     module = _module(world)
     agent = world.state.human.agents["lin_yuan"]
-    agent.location = "low_mountain"
+    agent.location = "game_trail"
     agent.stamina = 100.0
     cfg = world.config.agents.tuning.gathering.actions["hunt"]
     cfg.base_success_rate = 1.0
     cfg.season_modifier = {}
     cfg.injury_risk = 0.0
 
-    pool = world.state.environment.ecological_resources["low_mountain"]
+    woodland = world.state.environment.ecological_resources["low_mountain"]
+    untouched = woodland.current_stock
+    pool = world.state.wildlife.pools["game_trail"]
     stock_before = float(pool.current_stock)
     meat_before = hh(world, agent).meat
 
@@ -155,6 +157,8 @@ def test_gather_through_service_conserves_pool_and_household():
     harvested = world.event_log.by_type("resource_harvested")[-1]["payload"]
     success = world.event_log.by_type("gather_success")[-1]["payload"]
     granted = float(harvested["amount"])
+    assert harvested["resource_node"] == "game_trail"
+    assert woodland.current_stock == untouched
     assert granted > 0
     assert float(pool.current_stock) == pytest.approx(stock_before - granted, abs=1e-6)
     assert hh(world, agent).meat == pytest.approx(meat_before + granted, abs=0.01)

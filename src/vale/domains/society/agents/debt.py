@@ -10,6 +10,14 @@ from vale.domains.society import social
 
 class DebtMixin:
 
+    def _next_debt_id(self, tick: int) -> str:
+        """按日内实际签约次序编号，观察事件不参与编号。"""
+        if self._loan_day != tick:
+            self._loan_day = tick
+            self._loans_today = 0
+        self._loans_today += 1
+        return f"{tick}:{self._loans_today}"
+
     def _forgive_debts(self, world, household: HouseholdState, *, cause: str) -> None:
         """核销家庭全部剩余债务：逐笔写 debt_forgiven（可追溯，不静默消失），再清空列表。
 
@@ -36,6 +44,7 @@ class DebtMixin:
                 world.current_tick,
                 "debt_forgiven",
                 {
+                    "debt_id": rec.debt_id,
                     "creditor_id": creditor_agent_id,
                     "creditor_name": creditor_name,
                     "creditor_household_id": rec.creditor_household_id,
@@ -85,6 +94,7 @@ class DebtMixin:
             world.current_tick,
             "debt_forgiven",
             {
+                "debt_id": rec.debt_id,
                 "creditor_id": creditor_agent_id,
                 "creditor_name": creditor_name,
                 "creditor_household_id": rec.creditor_household_id,
@@ -145,6 +155,7 @@ class DebtMixin:
                     tick,
                     "debt_collected",
                     {
+                        "debt_id": rec.debt_id,
                         "creditor_id": creditor_agent_id,
                         "creditor_name": creditor_name,
                         "creditor_household_id": creditor_hh.household_id,
@@ -170,6 +181,8 @@ class DebtMixin:
                     tick,
                     "debt_defaulted",
                     {
+                        "debt_id": rec.debt_id,
+                        "resource": rec.resource,
                         "creditor_id": creditor_agent_id,
                         "creditor_name": creditor_name,
                         "creditor_household_id": creditor_hh.household_id,
@@ -181,16 +194,14 @@ class DebtMixin:
                         "overdue_ticks": tick - rec.due_tick,
                     },
                 )
-                if tuning.debt.write_off_unpayable and self._household_foodless(household):
-                    # 断粮户坏账核销：逾期标记会永久锁死借粮/借食/赊账救济渠道，
-                    # 家庭无粮可还时当场核销该笔（debt_forgiven 可追溯），有粮户不受影响
-                    self._forgive_one_debt(world, household, rec, cause="断粮坏账核销")
             else:
                 # 已逾期的重复催收失败：写催收尝试（可重复，语义明确），不刷违约
                 world.event_log.append(
                     tick,
                     "debt_collection_attempt",
                     {
+                        "debt_id": rec.debt_id,
+                        "resource": rec.resource,
                         "creditor_id": creditor_agent_id,
                         "creditor_name": creditor_name,
                         "creditor_household_id": creditor_hh.household_id,
@@ -203,6 +214,9 @@ class DebtMixin:
                         "interval_days": interval,
                     },
                 )
+            # 首催可能部分偿还，或尚有其他食物。每次零偿还时重新检查断粮状态。
+            if pay == 0 and tuning.debt.write_off_unpayable and self._household_foodless(household):
+                self._forgive_one_debt(world, household, rec, cause="断粮坏账核销")
         household.debts = [d for d in household.debts if d.amount > 0]
 
     def _settle_debt_disputes(self, world, tuning: AgentTuning) -> int:
@@ -340,6 +354,7 @@ class DebtMixin:
             tick,
             "conflict_started",
             {
+                "debt_id": rec.debt_id,
                 "conflict_id": conflict_id,
                 "conflict_type": "debt-disputes",
                 "creditor_id": creditor_id,
@@ -415,6 +430,7 @@ class DebtMixin:
                 tick,
                 "debt_repaid",
                 {
+                    "debt_id": rec.debt_id,
                     "creditor_id": creditor_id,
                     "creditor_name": creditor_name,
                     "creditor_household_id": creditor_hh.household_id,
@@ -463,6 +479,7 @@ class DebtMixin:
                 tick,
                 "debt_deferred",
                 {
+                    "debt_id": rec.debt_id,
                     "conflict_id": conflict_id,
                     "creditor_id": creditor_id,
                     "creditor_name": creditor_name,

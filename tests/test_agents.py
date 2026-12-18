@@ -5,9 +5,10 @@ load_config → EventLog(":memory:") → World(...) → 注册 ClimateModule + A
 """
 from __future__ import annotations
 
+from household_helpers import unstarted_world as world
 import math
 
-from household_helpers import attach_test_resource_pools, hh
+from household_helpers import hh
 from vale.domains.society.households import home_node_of, work_node_of
 
 import dataclasses
@@ -15,36 +16,9 @@ import dataclasses
 import pytest
 
 from vale.config.schema.natural_params import Season
-from vale.core.config_loader import load_config
-from vale.core.event_log import EventLog
 from vale.core.scheduler import run_tick
 from vale.domains.society.state import DebtRecord
-from vale.core.world import World
 from vale.domains.society.agents import AgentModule
-from vale.domains.environment.climate import ClimateModule
-
-
-@pytest.fixture
-def world():
-    cfg = load_config("brookvale-town-001")
-    log = EventLog(":memory:")
-    w = World(
-        world_id=cfg.world.world_id,
-        event_log=log,
-        start_tick=cfg.world.start_tick,
-        config=cfg,
-        # 孤立模块夹具：只注册气候 + 人物，显式允许缺失 ecology 等依赖
-        allow_missing_dependencies=True,
-    )
-    attach_test_resource_pools(w)
-    w.register(ClimateModule())
-    w.register(AgentModule())
-    # 任务12：单人消费/债务单元测试，禁用婚配结算以隔离“配偶同户共同进食”
-    for m in w.modules:
-        if m.name == "agents":
-            m._settle_marriage = lambda *a, **k: None  # noqa: SLF001
-            m._settle_courtship = lambda *a, **k: None  # noqa: SLF001 婚配已下沉为 court 动作
-    return w
 
 
 def _agent_module(world) -> AgentModule:
@@ -470,6 +444,41 @@ def test_marriage_age_health_and_distance_thresholds_are_unchanged(world):
     module._settle_marriage(world, tuning)  # noqa: SLF001
     assert wife.spouse_id == husband.agent_id
     assert husband.spouse_id == wife.agent_id
+
+
+def test_courtship_uses_own_contacts_and_cannot_probe_hidden_health(world):
+    module, wife, husband = _prepare_marriage_pair(world)
+    tuning = world.config.agents.tuning
+    settle = AgentModule._settle_courtship
+    assert module._find_courtship_target(world, wife, tuning) is None
+    _set_mutual_known(world, wife, husband)
+    husband.acquaintances.clear()
+    assert module._find_courtship_target(world, wife, tuning) is husband
+    assert module._find_courtship_target(world, husband, tuning) is None
+    offers = {wife.agent_id: husband.agent_id, husband.agent_id: wife.agent_id}
+    module._courtship_offers.update(offers)
+    settle(module, world, tuning)
+    assert wife.spouse_id is None
+    _set_mutual_known(world, wife, husband)
+    husband.health = 1
+    assert module._find_courtship_target(world, wife, tuning) is husband
+    module._courtship_offers.update(offers)
+    settle(module, world, tuning)
+    assert wife.spouse_id is None
+    husband.health = 90
+    previous = next(a for a in world.state.human.agents.values()
+                    if a.agent_id not in (husband.agent_id, wife.agent_id))
+    husband.spouse_id = previous.agent_id
+    tuning.marriage.remarriage_allowed = True
+    assert module._find_courtship_target(world, wife, tuning) is None
+    previous.alive = False
+    assert module._find_courtship_target(world, wife, tuning) is husband
+    tuning.marriage.remarriage_allowed = False
+    assert module._find_courtship_target(world, wife, tuning) is None
+    tuning.marriage.remarriage_allowed = True
+    module._courtship_offers.update(offers)
+    settle(module, world, tuning)
+    assert wife.spouse_id == husband.agent_id
 
 
 def test_marriage_requires_mutual_known_and_not_recent_memory(world):

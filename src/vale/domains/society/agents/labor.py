@@ -113,6 +113,7 @@ class LaborMixin:
         still override them. Extra workers reinforce the best remaining task.
         """
         assignments: dict[str, str] = {}
+        work_window = self._work_window_tu(world)
         excluded = {"eat", "rest", "borrow_grain", "borrow_food"}
         for household in living_households(world):
             workers = []
@@ -135,12 +136,16 @@ class LaborMixin:
             by_member: dict[str, list[tuple[float, str]]] = {}
             for member in workers:
                 perception = self._perceive(world, member)
+                # 私人渔获尚无向家庭传递的事件，只在本人决策时使用。
+                perception.expected_return_ratio = {}
                 options = []
                 for action in self._candidate_actions_for(member, tuning):
                     if action in excluded:
                         continue
                     score = self.score_action(action, perception, tuning)
                     if score == IMPOSSIBLE or score <= 0:
+                        continue
+                    if self._tu_total(action, perception, tuning) > work_window + 1e-9:
                         continue
                     options.append((score, action))
                     by_action.setdefault(action, []).append((score, rank[member.agent_id], member.agent_id))

@@ -14,6 +14,7 @@ ADR 009 §2.4/§2.5：``EnvironmentState.water_sources`` 的唯一所有者是�
 from __future__ import annotations
 
 from typing import Optional
+from math import floor
 
 from vale.domains.environment.state import WaterSourceState
 
@@ -102,18 +103,23 @@ def _append_refusal(world, node_id: str, requester_id: str, requested: float,
     })
 
 
-def regenerate_water_sources(world) -> None:
+def regenerate_water_sources(world, available=None, *, ratio=None) -> float:
     """按当前水位比例为所有已配置水源补水（每 tick 由 climate 模块调用）。"""
-    ratio = float(world.state.environment.water_level_ratio)
+    if ratio is None:
+        ratio = float(world.state.environment.water_level_ratio)
     supply = getattr(getattr(world.config, "natural_params", None), "water_supply", None) or {}
+    total = 0.0
     for node_id in sorted(supply):
         source = ensure_source(world, node_id)
         if source is None:
             continue
         before = round(source.current_stock, 6)
         amount = round(min(source.capacity - before, source.regeneration_per_tick * ratio), 6)
+        if available is not None:
+            amount = min(amount, floor(max(0, available - total) * 1e6) / 1e6)
         if amount <= 0:
             continue
+        total += amount
         source.current_stock = round(before + amount, 6)
         world.event_log.append(world.current_tick, "water_source_regenerated", {
             "water_node": node_id,
@@ -122,3 +128,43 @@ def regenerate_water_sources(world) -> None:
             "stock_after": source.current_stock,
             "water_level_ratio": round(ratio, 6),
         })
+    return total
+
+
+def basin_balance(soil, aquifer, rain, slope, params):
+    """Daily depths over one catchment. Runoff and baseflow leave the mapped basin."""
+    storage = params.soil_capacity_mm
+    infiltrated = min(storage - soil, rain * (1 - min(1.0, max(0.0, slope))))
+    wet = soil + infiltrated
+    evaporation = min(wet, params.evaporation_mm * wet / storage)
+    excess = max(0.0, wet - evaporation - storage * params.field_capacity_fraction)
+    percolation = excess * params.drainage_fraction
+    inflow = aquifer + percolation
+    outflow = max(inflow * params.baseflow_fraction, inflow - params.aquifer_capacity_mm)
+    return dict(soil=wet - evaporation - percolation, aquifer=inflow - outflow,
+                rain=rain, runoff=rain - infiltrated, evaporation=evaporation,
+                percolation=percolation, outflow=outflow)
+
+
+def advance_catchment(world, params, slope, rain):
+    env = world.state.environment
+    for node in sorted(world.config.natural_params.water_supply or {}):
+        if node not in env.water_sources:
+            ensure_source(world, node)
+    soil = env.soil_water_mm
+    if soil is None:
+        soil = params.soil_capacity_mm * env.water_level_ratio
+    aquifer = env.water_level_ratio * params.aquifer_capacity_mm
+    flux = basin_balance(soil, aquifer, rain, slope, params)
+    env.soil_water_mm = flux["soil"]
+    transfer = regenerate_water_sources(
+        world, flux["aquifer"] * params.water_units_per_mm,
+        ratio=flux["aquifer"] / params.aquifer_capacity_mm,
+    )
+    flux["aquifer"] -= transfer / params.water_units_per_mm
+    after = flux["aquifer"] / params.aquifer_capacity_mm
+    world.event_log.append(world.current_tick, "catchment_balance", {
+        **flux, "soil_before": soil, "aquifer_before": aquifer, "mean_slope": slope,
+        "to_sources": transfer, "units_per_mm": params.water_units_per_mm, "level": after,
+    })
+    return after

@@ -138,6 +138,10 @@ tuning:
     # 秋收还款上限复用 agriculture.harvest_debt_repayment(=10)；长势封顶复用 max_field_growth(=100)
 
   health:                               # 任务08 新增：健康回血
+    # 抽象短病程，参数为模拟假设。每日独立抽样，发作期间不重复抽样。
+    illness_daily_risk: 0.002
+    illness_days: 3
+    illness_daily_loss: 1.0
     health_recovery_per_day: 0.5        # [调参] 每日回血速率
     health_recovery_hunger_threshold: 60  # [调参][临时值] 饥饿低于此值才回血（40→60：镇民每 4 天一餐、饥饿长期 40+，旧阈值使健康永不回升、婚育闸门恒闭，待长期方案复核）
     health_recovery_stamina_threshold: 50 # [调参] 体力高于此值才回血
@@ -162,6 +166,7 @@ tuning:
         bad_weather_injury_mult: 2.0    # [调参] 坏天气受伤概率乘数
       fish:                             # 任务10 新增：渔业（配置驱动，走通用采集分支，不改核心结算）
         target_node: river_town         # 翠溪镇前段（近镇，spatial-units.yaml 已有水域节点）
+        memory_half_life_days: 14        # [设计假设] 只根据本人近期捕获量更新预期
         harvests_resource_type: fish    # P4 模型关联（2026-11-21 裁决③）：渔业采集鱼类（fish ↔ river_town 鱼池，归动物域）
         output_field: fish              # 产出写入 AgentState.fish
         base_success_rate: 0.45         # [调参] 任务10：0.55→0.45，渔业降为补充，避免过剩反超农业

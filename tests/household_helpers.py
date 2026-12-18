@@ -5,6 +5,18 @@
 """
 from __future__ import annotations
 
+import random
+
+import pytest
+
+from vale.core.config_loader import LoadedConfig, load_config
+from vale.core.event_log import EventLog
+from vale.core.scheduler import run_tick
+from vale.core.world import World
+from vale.domains.environment.climate import ClimateModule
+from vale.domains.society.agents import AgentModule
+from vale.domains.society.state import DebtRecord
+from vale.world.xigu import build_xigu_agents_config, generate_xigu_town
 from vale.domains.society.households import (
     home_node_of,
     household_of,
@@ -72,3 +84,65 @@ def home(agent, world):
 
 def work(agent, world):
     return work_node_of(world, agent)
+
+
+def agent_world(seed=0, *, marriage=True):
+    """Isolated climate and agents. None preserves module-default RNGs."""
+    cfg = load_config("brookvale-town-001")
+    world = World(cfg.world.world_id, EventLog(":memory:"), cfg.world.start_tick, cfg,
+                  allow_missing_dependencies=True)
+    attach_test_resource_pools(world)
+    world.register(ClimateModule() if seed is None else ClimateModule(rng=random.Random(seed)))
+    agents = AgentModule() if seed is None else AgentModule(rng=random.Random(seed * 7 + 13))
+    if not marriage:
+        agents._settle_marriage = lambda *a, **k: None
+        agents._settle_courtship = lambda *a, **k: None
+    world.register(agents)
+    return world
+
+
+def single_world(seed=0):
+    return agent_world(seed, marriage=False)
+
+
+@pytest.fixture
+def unstarted_world():
+    return single_world(None)
+
+
+@pytest.fixture
+def started_world():
+    world = single_world()
+    run_tick(world)
+    return world
+
+
+def make_world():
+    base = load_config("brookvale-town-001")
+    generated = generate_xigu_town(base_spatial=base.spatial)
+    config = LoadedConfig(
+        world=base.world, natural_params=base.natural_params,
+        spatial=generated.spatial,
+        agents=build_xigu_agents_config(generated, base.agents.tuning, base.agents),
+        terrain=generated.terrain,
+        resources=generated.resources,
+    )
+    log = EventLog(":memory:")
+    world = World(config.world.world_id, log, config.world.start_tick, config)
+    AgentModule()._ensure_agents(world, config.agents)
+    return world, log, config
+
+
+def dispute_debt(world, debtor_hh, creditor_hh, amount=6.0) -> DebtRecord:
+    tick = max(world.current_tick, 1)
+    rec = DebtRecord(
+        debtor_household_id=debtor_hh.household_id,
+        creditor_household_id=creditor_hh.household_id,
+        amount=amount,
+        originated_tick=max(tick - 20, 0),
+        due_tick=max(tick - 10, 0),
+        overdue=True,
+        origin="market_credit",
+    )
+    debtor_hh.debts.append(rec)
+    return rec

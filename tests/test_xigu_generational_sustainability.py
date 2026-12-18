@@ -34,7 +34,7 @@ HORIZON = 2 * TICKS_PER_YEAR
 FORTY_YEAR_HORIZON = 40 * TICKS_PER_YEAR
 
 
-def _build(seed: int) -> World:
+def _build(seed: int, db_path: str = ":memory:") -> World:
     base = load_config("brookvale-town-001")
     generated = generate_xigu_town(XiguGenerationConfig(seed=seed), base_spatial=base.spatial)
     config = LoadedConfig(
@@ -45,7 +45,7 @@ def _build(seed: int) -> World:
         terrain=generated.terrain,
         resources=generated.resources,
     )
-    world = World(config.world.world_id, EventLog(":memory:"), config.world.start_tick, config)
+    world = World(config.world.world_id, EventLog(db_path), config.world.start_tick, config)
     world.register(ClimateModule(rng=random.Random(seed)))
     world.register(EcologyModule())
     world.register(WildlifeModule())
@@ -441,23 +441,20 @@ def test_two_year_xigu_run_records_agent_driven_marriages_and_births():
 
 
 @pytest.mark.long_run
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "G1 家庭口粮承载力未解：40 年终局人口归零（2026-11-21 裁决④登记）；"
-        "解 G1 后移除 xfail，让门禁真正生效"
-    ),
-)
-def test_forty_year_xigu_run_keeps_population_alive():
-    """40 年门禁：终局人口 > 0（当前按 G1 承载力缺口登记为 strict xfail）。"""
+def test_forty_year_xigu_run_keeps_population_alive(tmp_path):
+    """旧装配固定种子 40 年终局人口须大于零。"""
     seed = 20261118
-    world = _build(seed)
+    world = _build(seed, str(tmp_path / "forty-years.db"))
     try:
         for tick in range(1, FORTY_YEAR_HORIZON + 1):
-            run_tick(world)
+            with world.event_log.batch():
+                run_tick(world)
             if not any(a.alive for a in world.state.human.agents.values()):
                 break
         final_population = sum(1 for a in world.state.human.agents.values() if a.alive)
+        assert not world.event_log.by_type("agent_error")
+        assert not world.event_log.by_type("module_error")
+        print("40-year population", seed, tick, final_population)
         assert final_population > 0, (
             f"40-year town extinct at tick {world.current_tick}: "
             f"final_population={final_population}（seed {seed}）"

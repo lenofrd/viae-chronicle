@@ -9,44 +9,18 @@
 
 from __future__ import annotations
 
-from household_helpers import attach_test_resource_pools, hh
+from household_helpers import unstarted_world as world
+from household_helpers import hh
 from vale.domains.society.households import home_node_of, work_node_of
 
 import pytest
 
 from vale.config.schema.natural_params import Season
-from vale.core.config_loader import load_config
-from vale.core.event_log import EventLog
 from vale.world.replay import rebuild_state
 from vale.core.scheduler import run_tick
 from vale.domains.society.state import DebtRecord
-from vale.core.world import World
 from vale.domains.society.agents import IMPOSSIBLE, AgentModule, select_creditor
-from vale.domains.environment.climate import ClimateModule
 from vale.observability.render import render_event
-
-
-@pytest.fixture
-def world():
-    cfg = load_config("brookvale-town-001")
-    log = EventLog(":memory:")
-    w = World(
-        world_id=cfg.world.world_id,
-        event_log=log,
-        start_tick=cfg.world.start_tick,
-        config=cfg,
-        # 孤立模块夹具：只注册气候 + 人物，显式允许缺失 ecology 等依赖
-        allow_missing_dependencies=True,
-    )
-    attach_test_resource_pools(w)
-    w.register(ClimateModule())
-    w.register(AgentModule())
-    # 任务12：单人借贷/债务单元测试，禁用婚配结算以隔离家庭合并对库存的影响
-    for m in w.modules:
-        if m.name == "agents":
-            m._settle_marriage = lambda *a, **k: None  # noqa: SLF001
-            m._settle_courtship = lambda *a, **k: None  # noqa: SLF001 婚配已下沉为 court 动作
-    return w
 
 
 def _module(world) -> AgentModule:
@@ -169,6 +143,25 @@ def test_borrow_chooses_creditor_with_sufficient_grain(world):
     assert formed[-1]["payload"]["creditor_id"] == "zhao_cuilan"
     # 债主扣粮（按事件载荷，借粮执行时刻）
     assert formed[-1]["payload"]["creditor_grain_before"] - formed[-1]["payload"]["creditor_grain_after"] == pytest.approx(5.0)
+
+
+def test_replay_targets_the_contract_even_with_same_parties_and_resource(world):
+    run_tick(world)
+    human = world.state.human
+    debtor = hh(world, human.agents["lin_yuan"])
+    creditor = hh(world, human.agents["zhao_cuilan"])
+    parties = dict(debtor_id="lin_yuan", creditor_id="zhao_cuilan",
+                   debtor_household_id=debtor.household_id,
+                   creditor_household_id=creditor.household_id, resource="fish")
+    for key in ("one", "two"):
+        world.event_log.append(2, "debt_formed", dict(parties, debt_id=key, amount=5, due_tick=5))
+    world.event_log.append(5, "debt_defaulted", dict(parties, debt_id="two", amount=5))
+    world.event_log.append(7, "debt_collected", dict(parties, debt_id="two", amount_paid=2, remaining=3))
+    state = rebuild_state(world.event_log.all(), world.config).state
+    records = {d.debt_id: d for d in state.human.households[debtor.household_id].debts}
+    assert records["one"].amount == 5 and not records["one"].overdue
+    assert records["two"].amount == 3 and records["two"].overdue
+    assert records["two"].last_collected_tick == 7
 
 
 def test_borrow_food_transfers_and_collects_in_kind_with_replay(world):
@@ -376,6 +369,45 @@ def test_collection_foodless_debt_written_off(world):
 
     rebuilt = rebuild_state(world.event_log.all(), world.config).state
     assert rebuilt.human.households["hh_lin_yuan"].debts == []
+
+
+@pytest.mark.parametrize("enabled,other_food,forgiven", [
+    (True, 0.0, True), (True, 0.38, False), (False, 0.0, False),
+])
+def test_partial_fish_debt_rechecks_food_on_next_collection(world, enabled, other_food, forgiven):
+    run_tick(world)
+    module = _module(world)
+    tuning = world.config.agents.tuning
+    tuning.debt.write_off_unpayable = enabled
+    lin = world.state.human.agents["lin_yuan"]
+    debtor = hh(world, lin)
+    creditor = hh(world, world.state.human.agents["li_quan"])
+    debtor.grain, debtor.fish = 0.38, 4.8
+    debtor.meat = debtor.vegetable = 0.0
+    initial_fish = creditor.fish
+    debtor.debts = [DebtRecord(
+        debtor_household_id=debtor.household_id, creditor_household_id=creditor.household_id,
+        amount=5, resource="fish", originated_tick=1, due_tick=90,
+    )]
+    world.current_tick = 90
+    module._collect_debts(world, lin, tuning)
+    assert debtor.debts[0].overdue and debtor.debt == pytest.approx(0.2)
+    debtor.grain = other_food
+    world.current_tick += tuning.debt.collection_interval_days - 1
+    module._collect_debts(world, lin, tuning)
+    assert debtor.debts and not world.event_log.by_type("debt_forgiven")
+    world.current_tick += 1
+    module._collect_debts(world, lin, tuning)
+    assert creditor.fish == pytest.approx(initial_fish + 4.8)
+    assert len(world.event_log.by_type("debt_collection_attempt")) == 1
+    assert not world.event_log.by_type("debt_defaulted")
+    events = world.event_log.by_type("debt_forgiven")
+    assert len(events) == int(forgiven)
+    assert bool(debtor.debts) != forgiven
+    if forgiven:
+        assert events[0]["payload"]["resource"] == "fish"
+        assert events[0]["payload"]["amount"] == pytest.approx(0.2)
+        assert not module._perceive(world, lin).has_overdue_debt
 
 
 def test_collection_foodless_write_off_disabled_keeps_debt(world):
@@ -632,3 +664,19 @@ def test_render_unknown_event_still_degraded():
     r = render_event({"id": 9, "tick": 1, "event_type": "weird_unknown", "payload": {"a": 1}})
     assert r.degraded is True
     assert "未知事件类型" in r.text
+
+
+def test_child_recovers_only_above_relative_stamina_gate(world):
+    run_tick(world)
+    module = _module(world)
+    tuning = world.config.agents.tuning
+    child = world.state.human.agents["lin_yuan"]
+    child.birth_tick = 0
+    child.life_stage = tuning.aging.stage_for(0).name
+    child.health, child.hunger = 50.0, 0.0
+    child.stamina = 20.0
+    module._recover_health(world, child, tuning)
+    assert child.health == 50.0
+    child.stamina = 40.0
+    module._recover_health(world, child, tuning)
+    assert child.health == pytest.approx(50.5)

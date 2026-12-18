@@ -37,6 +37,7 @@ class PhysiologyTuning(BaseModel):
 
 
 class UtilityTuning(BaseModel):
+    drive_spread: float = Field(0, ge=0, le=1, description="个人生产动机相对共同权重的最大偏移")
     need_weights: dict[str, float] = Field(default_factory=dict)
     economy_urgency_grain_zero: float = Field(1.0, ge=0)
     economy_urgency_grain_positive: float = Field(0.3, ge=0)
@@ -142,6 +143,9 @@ class DebtTuning(BaseModel):
 class HealthTuning(BaseModel):
     """健康回血（任务 08 新增）。数值全部来自 agents.yaml，代码不写死。"""
 
+    illness_daily_risk: float = Field(0, ge=0, le=1)
+    illness_days: int = Field(3, ge=1)
+    illness_daily_loss: float = Field(1, gt=0)
     health_recovery_per_day: float = Field(0.5, ge=0, description="每日健康回血速率")
     health_recovery_hunger_threshold: float = Field(
         40.0, ge=0, le=100, description="饥饿低于此值才允许回血"
@@ -398,6 +402,7 @@ class GatheringActionTuning(BaseModel):
     harvests_resource_type: Optional[str] = Field(
         default=None, description="动作采集的资源类型（game/fish 等）；None = 未声明")
     base_success_rate: float = Field(0.5, ge=0, le=1, description="基础成功率")
+    memory_half_life_days: Optional[float] = Field(None, gt=0)
     output_amount: float = Field(4.0, ge=0, description="成功产出量")
     injury_risk: float = Field(0.1, ge=0, le=1, description="每次采集的受伤概率")
     injury_health_loss: float = Field(15.0, ge=0, le=100, description="受伤健康损失")

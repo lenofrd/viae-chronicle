@@ -4,51 +4,22 @@
 """
 from __future__ import annotations
 
+from household_helpers import started_world as world, agent_world as _build
 from household_helpers import hh
 from vale.domains.society.households import home_node_of, work_node_of
 
-import random
 
 import pytest
 from pydantic import ValidationError
 
-from household_helpers import attach_test_resource_pools
 from vale.config.schema.agents import MarketTuning
 from vale.config.schema.natural_params import Season
-from vale.core.config_loader import load_config
-from vale.core.event_log import EventLog
 from vale.core.scheduler import run_tick
-from vale.core.world import World
 from vale.domains.society.agents import IMPOSSIBLE, AgentModule, SpatialIndex
-from vale.domains.environment.climate import ClimateModule
 from vale.observability.render import render_event
 
 INITIAL_STAMINA = 80.0  # 配置 initial_stamina；锚点百分比以其为分母（与 STATUS 校准表一致）
 MOVE_RATE = 3.0
-
-
-def _build(seed: int = 0) -> World:
-    cfg = load_config("brookvale-town-001")
-    log = EventLog(":memory:")
-    w = World(world_id=cfg.world.world_id, event_log=log,
-              start_tick=cfg.world.start_tick, config=cfg,
-              allow_missing_dependencies=True)  # 孤立模块夹具：显式允许缺失依赖
-    attach_test_resource_pools(w)
-    w.register(ClimateModule(rng=random.Random(seed)))
-    w.register(AgentModule(rng=random.Random(seed * 7 + 13)))
-    return w
-
-
-@pytest.fixture
-def world():
-    w = _build(0)
-    # 任务12：集市/纺织单元测试按“单户单人”隔离婚配合并（家庭集市由 step2 专项覆盖）
-    for m in w.modules:
-        if m.name == "agents":
-            m._settle_marriage = lambda *a, **k: None  # noqa: SLF001
-            m._settle_courtship = lambda *a, **k: None  # noqa: SLF001 婚配已下沉为 court 动作
-    run_tick(w)  # 初始化 agents / climate / spatial
-    return w
 
 
 def _module(world) -> AgentModule:
@@ -140,11 +111,24 @@ def test_market_day_trigger_and_single_summary(world):
     assert len(summaries) == 1
     assert summaries[0]["tick"] == 10
     assert summaries[0]["payload"]["participant_count"] >= 1
-    assert set(summaries[0]["payload"]["skipped"]) == {"dead_or_incap", "too_far", "too_weak"}
+    assert set(summaries[0]["payload"]["skipped"]) == {"dead_or_incap", "too_far", "too_weak", "no_time"}
 
     run_tick(world)
     assert world.current_tick == 12
     assert len(world.event_log.by_type("market_day_summary")) == 1  # 非集市日不再写
+
+
+def test_market_travel_cannot_overrun_a_full_day(world):
+    mod = _module(world)
+    for agent in world.state.human.agents.values():
+        agent.stamina = 100
+        agent.location = home_node_of(world, agent)
+        mod._available_tu[agent.agent_id] = 0.0
+    mod._settle_market(world, world.config.agents.tuning)
+    summary = world.event_log.by_type("market_day_summary")[-1]["payload"]
+    assert summary["skipped"]["no_time"] > 0
+    assert all(p["travel_tu"] == 0 for p in summary["participants"])
+    assert all(a.stamina == 100 for a in world.state.human.agents.values())
 
 
 def test_market_travel_deducts_round_trip_stamina(world):
@@ -242,6 +226,25 @@ def test_trade_executes_and_conserves_items(world):
     assert hh(world, zhao).grain == pytest.approx(p["give_qty"], abs=0.01)
     assert hh(world, lin).grain == pytest.approx(40.0 - p["give_qty"], abs=0.01)
     assert p["take_qty"] == pytest.approx(p["give_qty"] * 1.0 / 1.5, abs=0.02)
+
+
+def test_trade_rounds_the_transfer_once_for_both_households(world):
+    mod = _module(world)
+    tuning = world.config.agents.tuning
+    tuning.market.trade_values["firewood"] = 0.8
+    tuning.market.surplus_threshold["firewood"] = 10
+    tuning.market.deficit_threshold["firewood"] = 5
+    seller, buyer = _prepare_single_pair(world)
+    left, right = hh(world, seller), hh(world, buyer)
+    _set_inventory(world, seller, fish=11)
+    _set_inventory(world, buyer)
+    right.firewood = 19.12
+    mod._match_market(world, tuning, [(left, seller), (right, buyer)],
+                      {seller.agent_id: 0, buyer.agent_id: 0})
+    trade = world.event_log.by_type("trade_executed")[-1]["payload"]
+    assert trade["take_item"] == "firewood"
+    assert trade["take_qty"] == left.firewood == 1.88
+    assert round(right.firewood * 100) + round(left.firewood * 100) == 1912
 
 
 def test_trade_basis_matches_value_ratio(world):
@@ -385,6 +388,21 @@ def test_cloth_is_not_food(world):
     lin.hunger = 90.0
     p = mod._perceive(world, lin)  # noqa: SLF001
     assert mod.score_action("eat", p, world.config.agents.tuning) == IMPOSSIBLE
+
+
+def test_cold_cause_requires_threshold_crossing(world):
+    mod = _module(world)
+    tuning = world.config.agents.tuning
+    lin = world.state.human.agents["lin_yuan"]
+    _set_inventory(world, lin, cloth=0)
+    lin.hunger = 0
+    lin.last_injury_tick = None
+    lin.health = 0.01
+    assert mod._determine_death_cause(lin, tuning) == "health_bottomed"
+    mod._apply_cold_exposure(world, lin, tuning, Season.WINTER)
+    assert mod._incapacitate_if_needed(world, lin, tuning)
+    assert lin.death_cause == "cold_exposure"
+    assert lin.alive
 
 
 def test_winter_cold_penalty_without_cloth(world):

@@ -16,6 +16,26 @@ from vale.world.xigu import XiguGenerationConfig, build_xigu_agents_config, gene
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_event_batch_is_atomic_and_preserves_standalone_writes(tmp_path):
+    path = str(tmp_path / "events.db")
+    log = EventLog(path)
+    log.append(1, "first")
+    with pytest.raises(ValueError):
+        with log.batch():
+            log.append(2, "discard")
+            log.append(2, "")
+    with log.batch():
+        log.append(2, "second")
+        with pytest.raises(RuntimeError):
+            with log.batch():
+                pytest.fail("nested transaction")
+        log.append(2, "third")
+    log.close()
+    restored = EventLog(path)
+    assert [e["event_type"] for e in restored.all()] == ["first", "second", "third"]
+    restored.close()
+
+
 def _xigu_config(seed: int = 20261118) -> LoadedConfig:
     base = load_config("brookvale-town-001")
     generated = generate_xigu_town(
@@ -36,6 +56,29 @@ def test_full_profile_order_is_natural_then_ecology_then_wildlife_then_society_t
     assert [m.name for m in resolve_order(world.modules)] == [
         "climate", "ecology", "wildlife", "agents", "tenancy_economy", "xigu_events",
     ]
+
+
+def test_natural_calendar_continues_for_a_year_after_extinction():
+    log = EventLog()
+    world = build_world(_xigu_config(), log, modules=full_modules(20261118))
+    run_tick(world)
+    residents = world.state.human.agents
+    assert residents
+    for person in residents.values():
+        person.alive = False
+    first_empty_day = world.current_tick
+    for _ in range(360):
+        run_tick(world)
+    later = log.between_ticks(first_empty_day, world.current_tick - 1)
+    kinds = {event["event_type"] for event in later}
+    assert not kinds.intersection({"module_error", "agent_error", "agent_action_taken",
+                                   "agent_born", "market_day_summary", "seasonal_ritual",
+                                   "market_day_opened", "clan_mediation_convened"})
+    weather = [e["payload"] for e in later if e["event_type"] == "weather_changed"]
+    assert {p["season"] for p in weather} == {"spring", "summer", "autumn", "winter"}
+    assert "water_level_changed" in kinds
+    assert not any(a.alive for a in residents.values())
+    log.close()
 
 
 def test_all_profiles_declare_phase_and_resolve() -> None:

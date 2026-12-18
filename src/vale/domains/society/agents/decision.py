@@ -12,8 +12,9 @@ from vale.core.calendar import DAYS_PER_YEAR
 from vale.domains.society.households import home_node_of, household_of, work_node_of
 from vale.domains.society.state import AgentState
 from vale.domains.society.agents.constants import IMPOSSIBLE, RAIN_WEATHERS
+from vale.domains.society.agents.perception import drive, expectation
 from vale.domains.society.agents.demographics import age_years
-from vale.domains.society.agents.perception import Perception, _lender_node, select_creditor, select_food_creditor
+from vale.domains.society.agents.perception import Perception, select_creditor, select_food_creditor
 from vale.domains.society.agents.production import _target_node
 from vale.domains.society.agents.spatial import SpatialIndex
 from vale.domains.society.community import fatigue_efficiency, production_efficiency_at_node, service_capacity_available
@@ -75,17 +76,11 @@ class DecisionMixin:
         需要更多 TU，因而挤占当日可完成的其他工作。
         """
         target = self._perceived_target(action, p, tuning)
-        if action == "construct":
-            one_way = p.distance_from_location.get(target, float("inf")) if target else float("inf")
-            if not math.isfinite(one_way):
-                return float("inf")
-        else:
-            one_way = p.distance_from_location.get(target, 0.0)
         base_labor_tu = self._tu_cost_of(action, tuning.action)
         if action in tuning.environment.fatigue_affected_actions:
             efficiency = max(1e-6, fatigue_efficiency(p.agent, tuning.environment))
             base_labor_tu /= efficiency
-        return base_labor_tu + 2.0 * one_way
+        return base_labor_tu + p.travel_cost(target)
 
     def _perceive(self, world, agent: AgentState) -> Perception:
         # _perceive is also a public testing/replay seam; do not require callers
@@ -102,11 +97,6 @@ class DecisionMixin:
         # 004：日内计距基点 = 人物当前位置（location 真实化），不再固定从家起算
         origin = agent.location
         dist: dict[str, float] = {}
-        for act in self._candidate_actions_for(agent, tuning):
-            target = _target_node(act, agent, world, self._spatial)
-            if not target:
-                continue
-            dist[target] = self._spatial.travel_tu(origin, target)
         bor = tuning.borrow
         creditor = select_creditor(world, agent.household_id, bor.borrow_grain_amount, spatial=self._spatial, debtor_home_node=household.home_node)
         food_creditor = select_food_creditor(
@@ -114,6 +104,17 @@ class DecisionMixin:
             bor.food_lending_surplus_threshold, bor.food_resources,
             spatial=self._spatial, debtor_home_node=household.home_node,
         )
+        lender_node = creditor.home_node if creditor else household.home_node
+        food_lender_node = food_creditor[0].home_node if food_creditor else household.home_node
+        for act in self._candidate_actions_for(agent, tuning):
+            if act == "borrow_grain":
+                target = lender_node
+            elif act == "borrow_food":
+                target = food_lender_node
+            else:
+                target = _target_node(act, agent, world, self._spatial)
+            if target:
+                dist[target] = self._spatial.travel_tu(origin, target)
         guardian = self._guardian(world, agent, tuning)
         construction_project = next(
             (
@@ -196,7 +197,15 @@ class DecisionMixin:
         birth_factor = (
             self._birth_resource_factor(world, agent, tuning) if can_conceive else 0.0
         )
+        returns = {}
+        for job, samples in agent.gather_history.items():
+            cfg = tuning.gathering.actions.get(job)
+            if cfg and cfg.memory_half_life_days and cfg.base_success_rate:
+                returns[job] = expectation(samples, world.current_tick, cfg.base_success_rate,
+                                           cfg.memory_half_life_days) / cfg.base_success_rate
         return Perception(
+            expected_return_ratio=returns,
+            economy_factor=1 + tuning.utility.drive_spread * drive(self.health_seed, agent.agent_id),
             agent=agent,
             weather=weather,
             temperature_c=temp,
@@ -204,12 +213,15 @@ class DecisionMixin:
             season=season,
             work_field_growth=EnvironmentQuery.field_growth(world, work_node),
             work_field_season_labor_remaining=season_labor_remaining,
-            lender_node=_lender_node(world, agent, self._spatial),
+            lender_node=lender_node,
             creditor_household_id=creditor.household_id if creditor else None,
             food_creditor_household_id=food_creditor[0].household_id if food_creditor else None,
             food_creditor_resource=food_creditor[1] if food_creditor else None,
-            food_lender_node=food_creditor[0].home_node if food_creditor else household.home_node,
+            food_lender_node=food_lender_node,
             distance_from_location=dist,
+            distance_to_home={node: self._spatial.travel_tu(node, household.home_node)
+                              for node in dist},
+            return_reserved=self._return_reserved.get(agent.agent_id, 0.0),
             work_node_is_field=SpatialQuery.is_field(world, work_node),
             can_eat=self._has_food(world, agent),
             feeder_id=guardian.agent_id if guardian else None,
@@ -227,7 +239,9 @@ class DecisionMixin:
             construction_target_node=construction_target,
             production_efficiency=production_efficiency_at_node(world, work_node, "weave", tuning.environment),
             fatigue_efficiency=fatigue_efficiency(agent, tuning.environment),
-            water_service_available=service_capacity_available(world, "well", "collect_water", tuning.environment),
+            water_service_available=service_capacity_available(
+                world, "well", "collect_water", tuning.environment, used=self._well_visits
+            ),
             weave_available=weave_available,
             courtship_target_id=courtship_target.agent_id if courtship_target else None,
             courtship_target_name=courtship_target.name if courtship_target else "",
@@ -355,6 +369,8 @@ class DecisionMixin:
     def score_action(self, action: str, p: Perception, tuning: AgentTuning) -> float:
         """对单个动作打分。可独立测试（如对比雨天/晴天 farm 得分）。"""
         weights = tuning.utility.need_weights
+        if p.economy_factor != 1 and "economy" in weights:
+            weights = dict(weights, economy=weights["economy"] * p.economy_factor)
 
         def urgency(need: str) -> float:
             if need == "survival":
@@ -457,10 +473,9 @@ class DecisionMixin:
             if p.food_creditor_household_id is None or p.has_overdue_debt or p.can_eat:
                 return IMPOSSIBLE
 
-        one_way = p.distance_from_location.get(target, 0.0)
-        if action == "construct" and (not target or not math.isfinite(one_way)):
+        round_trip = p.travel_cost(target)
+        if not math.isfinite(round_trip):
             return IMPOSSIBLE
-        round_trip = one_way * 2.0  # C1：往返
 
         move_stamina = round_trip * util.move_stamina_per_tu
         # 004 M5：体力分级——重活按速率 × TU 结算劳动体力，轻活为 0
@@ -484,7 +499,7 @@ class DecisionMixin:
         for need, w in weights.items():
             if w == 0:
                 continue
-            gross += w * urgency(need) * fulfill.get(need, 0.0)
+            gross += w * (urgency(need) * p.expected_return_ratio.get(action, 1.0)) * fulfill.get(need, 0.0)
 
         if action == "construct":
             construction_urgency = max(0.0, 1.0 - p.construction_progress)

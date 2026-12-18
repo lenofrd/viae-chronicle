@@ -38,10 +38,29 @@ class BirdPopulationState(BaseModel):
     species_id: str
     adults: int = Field(..., ge=0)
     juveniles: int = Field(..., ge=0)
+    # 到期日 → 该批仍存活的幼鸟。只按繁殖批次记录，不模拟逐只个体。
+    cohorts: dict[int, int] = Field(default_factory=dict)
     age_progress: float = Field(0.0, ge=0, le=1)
     energy_ratio: float = Field(..., ge=0, le=1)
     activity_state: ActivityState = ActivityState.ACTIVE
     last_change_tick: int = 0
+
+    def lose_young(self, count: int) -> None:
+        """优先扣除最幼批次。旧事件库只有总数，没有分批信息。"""
+        if count < 0 or count > self.juveniles:
+            raise ValueError("juvenile loss outside population")
+        self.juveniles -= count
+        while count and self.cohorts:
+            due = max(self.cohorts)
+            loss = min(count, self.cohorts[due])
+            self.cohorts[due] -= loss
+            count -= loss
+            if not self.cohorts[due]:
+                del self.cohorts[due]
+
+    def update_age(self, day: int, duration: int) -> None:
+        self.age_progress = (round(1 - (min(self.cohorts) - day) / duration, 6)
+                             if self.cohorts else 0.0)
 
 
 class WildlifeState(BaseModel):

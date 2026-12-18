@@ -1,8 +1,5 @@
 """冬末预订春耕。对照组直到第一次劳动完成才支付，同组内保持原秋收分成规则。"""
-import argparse
-import json
 
-from scripts.food_experiment import simulate
 from scripts.wage_experiment import WageTrial
 from vale.core.calendar import DAYS_PER_YEAR, DAYS_PER_MONTH
 from vale.domains.society.agents.demographics import age_years
@@ -82,11 +79,3 @@ class WinterTrial(WageTrial):
                       cohort=self.cohort, child_deaths=children, first_empty=self.first_empty,
                       empty_days=self.empty_days)
         return result
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--early", action="store_true")
-    parser.add_argument("--seed", type=int, default=20261118)
-    args = parser.parse_args()
-    print(json.dumps(simulate(args.seed, 720, False, policy=WinterTrial(args.early)), ensure_ascii=False))

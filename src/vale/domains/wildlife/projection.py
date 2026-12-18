@@ -13,6 +13,13 @@ from vale.domains.wildlife.state import ActivityState, BirdPopulationState
 
 
 class WildlifeProjection(ProjectionBase):
+    def finalize(self, state, last_tick: int, *, has_events: bool) -> None:
+        params = self.config.wildlife_params
+        if params is not None:
+            for pop in state.wildlife.populations.values():
+                if pop.cohorts:
+                    pop.update_age(last_tick, params.species[pop.species_id].maturity_ticks)
+
     def _on_resource_pool_initialized(self, payload: dict, tick: int):
         data = dict(payload.get("pool") or {})
         if data.get("resource_type") not in WILDLIFE_RESOURCE_TYPES:
@@ -56,6 +63,9 @@ class WildlifeProjection(ProjectionBase):
         pop = self._bird_pop(payload.get("unit_id"))
         if pop is None:
             return False
+        if "maturity_tick" in payload:
+            due = payload["maturity_tick"]
+            pop.cohorts[due] = pop.cohorts.get(due, 0) + payload["count"]
         if payload.get("adults_after") is not None:
             pop.adults = int(payload["adults_after"])
         if payload.get("juveniles_after") is not None:
@@ -67,6 +77,8 @@ class WildlifeProjection(ProjectionBase):
         pop = self._bird_pop(payload.get("unit_id"))
         if pop is None:
             return False
+        if pop.cohorts:
+            pop.lose_young(payload["juveniles_dead"])
         pop.adults = int(payload.get("adults_after", pop.adults))
         pop.juveniles = int(payload.get("juveniles_after", pop.juveniles))
 
@@ -88,12 +100,16 @@ class WildlifeProjection(ProjectionBase):
         pop = self._bird_pop(payload.get("unit_id"))
         if pop is None:
             return False
+        if "maturity_tick" in payload:
+            pop.cohorts.pop(payload["maturity_tick"])
         pop.adults = int(payload.get("adults_after", pop.adults))
         pop.juveniles = int(payload.get("juveniles_after", pop.juveniles))
         pop.age_progress = 0.0  # 成熟事件重置进度（事件载荷未显式携带）
 
     def _on_wildlife_predated(self, payload: dict, tick: int):
         prey = self._bird_pop(payload.get("prey_unit"))
+        if prey is not None and prey.cohorts:
+            prey.lose_young(payload["juveniles_eaten"])
         if prey is not None:
             prey.adults = int(payload.get("prey_adults_after", prey.adults))
             prey.juveniles = int(payload.get("prey_juveniles_after", prey.juveniles))
@@ -129,3 +145,4 @@ class WildlifeProjection(ProjectionBase):
             target = self._bird_pop(f"{to_patch}:{sp}")
             if target is not None and payload.get("target_adults_after") is not None:
                 target.adults = int(payload["target_adults_after"])
+                target.energy_ratio = float(payload.get("target_energy_after", target.energy_ratio))

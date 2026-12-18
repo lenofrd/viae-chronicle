@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from collections import Counter
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -25,6 +26,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("days", type=int, nargs="?", default=360)
     parser.add_argument("--seed", type=int, default=20261118)
+    parser.add_argument("--output", help="新建运行目录，禁止覆盖既有存档")
     args = parser.parse_args()
     base = load_config("brookvale-town-001")
 
@@ -56,36 +58,41 @@ def main():
         agents=build_xigu_agents_config(generated, base.agents.tuning, base.agents),
         terrain=generated.terrain,
         resources=generated.resources,
+        wildlife_params=base.wildlife_params if seed_view is not None else None,
     )
-    db_dir = os.path.join(ROOT, "data", "worlds", config.world.world_id)
-    os.makedirs(db_dir, exist_ok=True)
+    if args.output:
+        db_dir = args.output
+        os.makedirs(db_dir, exist_ok=False)
+    else:
+        parent = os.path.join(ROOT, ".check")
+        os.makedirs(parent, exist_ok=True)
+        db_dir = tempfile.mkdtemp(prefix="xigu-", dir=parent)
     db_path = os.path.join(db_dir, "events.db")
-    if os.path.exists(db_path):
-        os.remove(db_path)
     log = EventLog(db_path)
-    world = build_world(config, log, modules=full_modules(args.seed))
+    modules = full_modules(args.seed, config if seed_view is not None else None)
+    world = build_world(config, log, modules=modules)
     initial_population = len(config.agents.agents)
     for _ in range(args.days):
-        run_tick(world)
-    events = log.all()
-    births = [e for e in events if e["event_type"] == "agent_born"]
-    deaths = [e for e in events if e["event_type"] == "agent_died"]
+        with log.batch():
+            run_tick(world)
+    births = log.by_type("agent_born")
+    deaths = log.by_type("agent_died")
     first_death = min(deaths, key=lambda e: e["tick"]) if deaths else None
-    early_actions = Counter(
-        e["payload"].get("action", "unknown") for e in events
-        if e["event_type"] == "agent_action_taken" and int(e.get("tick", -1)) <= 30
-    )
+    early_actions = Counter()
     initial_grain = round(sum(
         float((e["payload"].get("assets") or {}).get("grain", 0.0))
-        for e in events if e["event_type"] == "household_registered"
+        for e in log.by_type("household_registered")
     ), 2)
     born_ids = {e["payload"].get("agent_id") for e in births}
-    descendant_workers = {
-        e["payload"].get("agent_id") for e in events
-        if e["event_type"] == "agent_action_taken"
-        and e["payload"].get("agent_id") in born_ids
-        and e["payload"].get("action") in {"farm", "harvest", "fish", "hunt", "weave"}
-    }
+    descendant_workers = set()
+    for tick, raw in log.conn.execute(
+        "SELECT tick, payload FROM events WHERE event_type='agent_action_taken' ORDER BY id"
+    ):
+        action = json.loads(raw)
+        if tick <= 30:
+            early_actions[action["action"]] += 1
+        if action["agent_id"] in born_ids and action["action"] in {"farm", "harvest", "fish", "hunt", "weave"}:
+            descendant_workers.add(action["agent_id"])
     report = {
         "days": args.days,
         "georef": generated.georef_summary,
@@ -99,7 +106,9 @@ def main():
         "initial_grain_from_registration": initial_grain,
         "actions_first_30_days": dict(early_actions),
         "descendants_at_work": len(descendant_workers),
-        "agent_errors": sum(1 for e in events if e["event_type"] == "agent_error"),
+        "agent_errors": len(log.by_type("agent_error")),
+        "module_errors": len(log.by_type("module_error")),
+        "modules": [module.name for module in modules],
         "food_stock": {
             field: round(sum(float(getattr(h, field)) for h in world.state.human.households.values()), 2)
             for field in ("grain", "vegetable", "meat", "fish")
@@ -109,6 +118,8 @@ def main():
     print(json.dumps(report, ensure_ascii=False, indent=2))
     print(f"事件库：{db_path}")
     log.close()
+    if report["agent_errors"] or report["module_errors"]:
+        raise RuntimeError("运行存在错误，保留事件库供复核")
 
 
 if __name__ == "__main__":

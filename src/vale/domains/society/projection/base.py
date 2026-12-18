@@ -79,9 +79,13 @@ class SocietyProjectionBase(ProjectionBase):
             sex = _sex(sex_value)
             home = payload.get("home_node") or self._default_home
             work = payload.get("work_node") or home
-            health = float(payload.get("initial_health") or 60.0)
-            hunger = float(payload.get("initial_hunger") or 30.0)
-            stamina = float(payload.get("initial_stamina") or 40.0)
+            def initial(key, default):
+                value = payload.get(key)
+                return float(default if value is None else value)
+
+            health = initial("initial_health", 60.0)
+            hunger = initial("initial_hunger", 30.0)
+            stamina = initial("initial_stamina", 40.0)
         age_now = max(0, (self.start_tick - birth_tick) // DAYS_PER_YEAR)
         household_id = payload.get("household_id") or (cfg.household_id if cfg is not None else None) or _hh_id(agent_id)
         household = self._household(
@@ -107,6 +111,9 @@ class SocietyProjectionBase(ProjectionBase):
         return agent
 
     def _hh_for(self, agent_id: str, payload: dict) -> HouseholdState:
+        # 无在世户主时，历史账目会以家庭本身标记交易方。
+        if agent_id in self.state.human.households and agent_id not in self.state.human.agents:
+            return self.state.human.households[agent_id]
         agent = self._ensure_agent(agent_id, payload)
         return self.state.human.households[agent.household_id]
 
@@ -117,10 +124,11 @@ class SocietyProjectionBase(ProjectionBase):
 
     def _find_record(self, household: HouseholdState,
                      creditor_household_id: str,
-                     resource: Optional[str] = None) -> Optional[DebtRecord]:
+                     resource: Optional[str] = None, debt_id: Optional[str] = None) -> Optional[DebtRecord]:
         candidates = [
             d for d in household.debts
             if d.creditor_household_id == creditor_household_id
+            and (debt_id is None or d.debt_id == debt_id)
             and (resource is None or getattr(d, "resource", "grain") == resource)
         ]
         if not candidates:
@@ -129,11 +137,11 @@ class SocietyProjectionBase(ProjectionBase):
 
     def _reduce_debt(
         self, household: HouseholdState, creditor_hh_id: str,
-        amount: float, resource: Optional[str] = None,
+        amount: float, resource: Optional[str] = None, debt_id: Optional[str] = None,
     ) -> None:
         left = amount
         while left > 1e-9:
-            rec = self._find_record(household, creditor_hh_id, resource)
+            rec = self._find_record(household, creditor_hh_id, resource, debt_id)
             if rec is None:
                 return
             take = min(rec.amount, left)

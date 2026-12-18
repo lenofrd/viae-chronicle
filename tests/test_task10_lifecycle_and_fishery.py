@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+from household_helpers import agent_world as _build
 from household_helpers import attach_test_resource_pools, hh
 from vale.domains.society.households import home_node_of, work_node_of
 
@@ -20,26 +21,10 @@ import pytest
 
 from vale.config.schema.agents import GatheringActionTuning
 from vale.config.schema.natural_params import Season
-from vale.core.config_loader import load_config
-from vale.core.event_log import EventLog
 from vale.core.scheduler import run_tick
 from vale.domains.society.state import DebtRecord, HouseholdState
-from vale.core.world import World
 from vale.domains.society.agents import AgentModule, _candidate_actions, _target_node
-from vale.domains.environment.climate import ClimateModule
 from vale.observability.render import render_event
-
-
-def _build(seed: int = 0) -> World:
-    cfg = load_config("brookvale-town-001")
-    log = EventLog(":memory:")
-    w = World(world_id=cfg.world.world_id, event_log=log,
-              start_tick=cfg.world.start_tick, config=cfg,
-              allow_missing_dependencies=True)  # 孤立模块夹具：显式允许缺失依赖
-    attach_test_resource_pools(w)
-    w.register(ClimateModule(rng=random.Random(seed)))
-    w.register(AgentModule(rng=random.Random(seed * 7 + 13)))
-    return w
 
 
 @pytest.fixture
@@ -243,6 +228,84 @@ def test_fish_success_produces_fish(world):
     assert ev["payload"]["output_field"] == "fish"
 
 
+def test_fishing_memory_is_private_replayable_and_independent_of_unseen_stock(world):
+    from vale.world.replay import rebuild_state
+
+    mod = _module(world)
+    tuning = world.config.agents.tuning
+    cfg = tuning.gathering.actions["fish"]
+    cfg.season_modifier = {"summer": 0}
+    cfg.injury_risk = 0
+    actor, neighbour = list(world.state.human.agents.values())[:2]
+    before = mod._perceive(world, neighbour).expected_return_ratio
+    view = dataclasses.replace(mod._perceive(world, actor), season=Season.SUMMER)
+    for _ in range(18):
+        mod._execute_gather(world, actor, "fish", view, tuning)
+    assert mod._perceive(world, neighbour).expected_return_ratio == before
+    learned = mod._perceive(world, actor)
+    assert learned.expected_return_ratio["fish"] == pytest.approx(0.2)
+    assert len(actor.gather_history["fish"]) == 16
+    node = cfg.target_node
+    pool = world.state.environment.ecological_resources.pop(node)
+    world.state.wildlife.pools[node] = pool
+    pool.density_encounter = True
+    pool.current_stock = 0
+    empty = mod._perceive(world, actor)
+    pool.current_stock = pool.max_stock
+    full = mod._perceive(world, actor)
+    assert mod.score_action("fish", empty, tuning) == mod.score_action("fish", full, tuning)
+    assert mod._decide(empty, tuning) == mod._decide(full, tuning)
+    restored = rebuild_state(world.event_log.all(), world.config).state.human.agents[actor.agent_id]
+    assert restored.gather_history == actor.gather_history
+
+
+def test_personal_drive_is_stable_and_does_not_mutate_common_weights(world):
+    from vale.domains.society.agents.perception import drive
+
+    mod = _module(world)
+    tuning = world.config.agents.tuning
+    weights = dict(tuning.utility.need_weights)
+    first, second = list(world.state.human.agents.values())[:2]
+    common = mod._perceive(world, first)
+    assert common.economy_factor == 1
+    tuning.utility.drive_spread = 0.1
+    personal = mod._perceive(world, first)
+    other = mod._perceive(world, second)
+    assert personal.economy_factor == 1 + .1 * drive(mod.health_seed, first.agent_id)
+    assert personal.economy_factor != other.economy_factor
+    assert drive(10, first.agent_id) != drive(11, first.agent_id)
+    assert mod._perceive(world, first).economy_factor == personal.economy_factor
+    assert mod.score_action("fish", personal, tuning) != mod.score_action("fish", common, tuning)
+    assert mod.score_action("rest", personal, tuning) == mod.score_action("rest", common, tuning)
+    assert tuning.utility.need_weights == weights
+
+
+def test_illness_days_replay_and_recovery(world):
+    from vale.world.replay import rebuild_state
+
+    mod = _module(world)
+    tuning = world.config.agents.tuning.model_copy(deep=True)
+    tuning.health.illness_daily_risk = 1
+    tuning.health.illness_days = 3
+    actor = world.state.human.agents["lin_yuan"]
+    actor.health = 50
+    rng = mod.rng.getstate()
+    for remaining in (2, 1, 0):
+        mod._illness(world, actor, tuning)
+        assert actor.illness_days_left == remaining
+        restored = rebuild_state(world.event_log.all(), world.config).state.human.agents[actor.agent_id]
+        assert restored.illness_days_left == remaining
+        assert restored.health == actor.health
+        tuning.health.illness_daily_risk = 0
+        world.current_tick += 1
+    assert mod.rng.getstate() == rng
+    assert actor.health == 50 - 3 * tuning.health.illness_daily_loss
+    actor.stamina, actor.hunger = 100, 0
+    before = actor.health
+    mod._recover_health(world, actor, tuning)
+    assert actor.health > before
+
+
 def test_fish_fail_no_output(world):
     """季节修正把成功率乘到 0 时必失败：无产出、写 gather_fail。"""
     module = _module(world)
@@ -260,6 +323,32 @@ def test_fish_fail_no_output(world):
     fails = [e for e in world.event_log.by_type("gather_fail")
              if e["payload"]["action"] == "fish"]
     assert fails
+    assert fails[-1]["payload"]["reason"] == "unsuccessful_attempt"
+
+
+@pytest.mark.parametrize("stock,limit,reason", [
+    (0.0, 12, "stock_depleted"),
+    (0.003, 12, "below_transfer_unit"),
+    (2.0, 0, "extraction_limit"),
+])
+def test_fishing_failure_records_actual_refusal(world, stock, limit, reason):
+    module = _module(world)
+    tuning = world.config.agents.tuning
+    cfg = tuning.gathering.actions["fish"]
+    cfg.base_success_rate = 1.0
+    cfg.season_modifier = {"summer": 1.0}
+    pool = world.state.environment.ecological_resources[cfg.target_node]
+    pool.current_stock = stock
+    pool.extraction_limit_per_tick = limit
+    agent = next(iter(world.state.human.agents.values()))
+    view = dataclasses.replace(module._perceive(world, agent), is_raining=False, season=Season.SUMMER)
+    before = hh(world, agent).fish
+    module._execute_gather(world, agent, "fish", view, tuning)
+    assert hh(world, agent).fish == before
+    assert pool.current_stock == stock
+    refusal = world.event_log.by_type("resource_harvest_refused")[-1]
+    failure = world.event_log.by_type("gather_fail")[-1]
+    assert refusal["payload"]["reason"] == failure["payload"]["reason"] == reason
 
 
 def test_fish_season_and_weather_modify_success_rate(world):

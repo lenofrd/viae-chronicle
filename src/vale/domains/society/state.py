@@ -18,6 +18,7 @@ class DebtRecord(BaseModel):
     「总负债」由 HouseholdState.debt 派生求和，本结构是唯一真相源。
     """
 
+    debt_id: Optional[str] = None
     debtor_household_id: str
     creditor_household_id: str
     amount: float = Field(..., ge=0)
@@ -160,7 +161,8 @@ class AgentState(BaseModel):
     father_id: Optional[str] = None
     children_ids: list[str] = Field(default_factory=list)
     last_birth_tick: Optional[int] = Field(default=None, ge=0)
-    death_cause: Optional[str] = None  # starvation / aging / injury / illness
+    death_cause: Optional[str] = None
+    illness_days_left: int = Field(0, ge=0)
     last_injury_tick: Optional[int] = Field(default=None, ge=0)
 
     # ---- 任务 16 阶段二：社会认知与关系层（快照投影，可由事件重建）----
@@ -168,6 +170,12 @@ class AgentState(BaseModel):
     acquaintances: dict[str, AcquaintanceEntry] = Field(default_factory=dict)
     # 记忆：容量 N 环形缓冲（N 见 SocialTuning.memory_capacity）；满了淘汰最旧，不写衰减事件。
     recent_interactions: list[MemoryEntry] = Field(default_factory=list)
+    gather_history: dict[str, list[tuple[int, float]]] = Field(default_factory=dict)
+
+    def record_gather(self, action: str, tick: int, portion: float) -> None:
+        samples = self.gather_history.setdefault(action, [])
+        samples.append((tick, portion))
+        del samples[:-16]
     # 印象（任务 18 P1）：观察者侧 dict，key=target_id；counts 只由记忆窗口派生，
     # 仅在 label 变化时写 impression_formed / impression_changed 事件。
     impressions: dict[str, ImpressionEntry] = Field(default_factory=dict)

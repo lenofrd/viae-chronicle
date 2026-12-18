@@ -6,7 +6,7 @@ from typing import Optional
 
 from vale.config.schema.agents import AgentSex, AgentTuning
 from vale.domains.society.households import household_members, household_of, living_households, work_node_of
-from vale.domains.society.state import AgentState, DebtRecord, HouseholdState
+from vale.domains.society.state import AgentState, HouseholdState
 from vale.domains.society.agents.demographics import age_years, living_agents
 from vale.domains.society.agents.production import _inventory
 
@@ -14,7 +14,7 @@ from vale.domains.society.agents.production import _inventory
 class ReproductionMixin:
 
     def _settle_split(self, world, tuning: AgentTuning) -> None:
-        """每户每 tick 最多分家一次：人数达标且存在“丈夫非户主”的已婚成年夫妻。"""
+        """每户每 tick 最多分家一次，原户户主须留在原户。"""
         split = tuning.split
         min_age = tuning.marriage.min_age
         for household in list(living_households(world)):
@@ -41,8 +41,8 @@ class ReproductionMixin:
                 continue
             husband = member if member.sex == AgentSex.MALE else spouse
             wife = spouse if husband is member else member
-            if husband.agent_id == household.head_id:
-                continue  # 丈夫必须是“非户主”
+            if household.head_id in (husband.agent_id, wife.agent_id):
+                continue
             if age_years(husband.birth_tick, world.current_tick) < min_age:
                 continue
             if age_years(wife.birth_tick, world.current_tick) < min_age:
@@ -66,6 +66,10 @@ class ReproductionMixin:
             and (m.mother_id == wife.agent_id or m.father_id == husband.agent_id)
         ]
         moving = [husband, wife] + children
+        moving_ids = {m.agent_id for m in moving}
+        if not any(m.alive and m.agent_id == source.head_id and m.agent_id not in moving_ids
+                   for m in household_members(world, source)):
+            return
 
         new_id = self._next_household_id(world, source.household_id)
         candidates = split.home_node_candidates
@@ -113,15 +117,11 @@ class ReproductionMixin:
             remainder = round(amount - new_amount, 2)
             if new_amount > 0:
                 new_household.debts.append(
-                    DebtRecord(
-                        debtor_household_id=new_id,
-                        creditor_household_id=rec.creditor_household_id,
-                        amount=new_amount,
-                        originated_tick=rec.originated_tick,
-                        due_tick=rec.due_tick,
-                        overdue=rec.overdue,
-                        resource=rec.resource,
-                    )
+                    rec.model_copy(update={
+                        "debtor_household_id": new_id, "amount": new_amount,
+                        "debt_id": f"{rec.debt_id}/{new_id}" if rec.debt_id else None,
+                        "dispute_started_tick": None,
+                    })
                 )
             if remainder > 0:
                 rec.amount = remainder
@@ -364,6 +364,10 @@ class ReproductionMixin:
                 "sex": sex.value,
                 "birth_tick": world.current_tick,
                 "initial_health": round(child.health, 2),
+                "initial_hunger": child.hunger,
+                "father_health": father.health,
+                "parent_mean_health": avg_health,
+                "health_cap": health_cap,
                 "initial_stamina": round(child.stamina, 2),
                 "home_node": home,
                 "work_node": work,

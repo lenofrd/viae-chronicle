@@ -52,7 +52,15 @@ def environmental_injury_multiplier(world, node_id: str, is_raining: bool, tunin
     return site * weather
 
 
-def service_capacity_available(world, node_id: str, service: str, tuning) -> bool:
+def service_uses(world, node_id: str, service: str) -> int:
+    return sum(
+        event["payload"].get("target_node") == node_id
+        and event["payload"].get("action") == service
+        for event in world.event_log.by_type_at_tick("agent_action_taken", world.current_tick)
+    )
+
+
+def service_capacity_available(world, node_id: str, service: str, tuning, *, used=None) -> bool:
     """Limit public-service throughput by counting already completed uses this tick.
 
     Missing capacity means unconstrained for backwards compatibility. Capacity is
@@ -62,11 +70,8 @@ def service_capacity_available(world, node_id: str, service: str, tuning) -> boo
     capacity = node_caps.get(service)
     if capacity is None:
         return True
-    used = 0
-    for event in world.event_log.by_type_at_tick("agent_action_taken", world.current_tick):
-        payload = event.get("payload") or {}
-        if payload.get("target_node") == node_id and payload.get("action") == service:
-            used += 1
+    if used is None:
+        used = service_uses(world, node_id, service)
     return used < int(capacity)
 
 

@@ -8,35 +8,20 @@
 """
 from __future__ import annotations
 
+from household_helpers import agent_world as _build
 import copy
 import json
 import pathlib
-import random
 
 import pytest
 
-from household_helpers import attach_test_resource_pools, hh, inv
+from household_helpers import hh, inv
 from vale.domains.society.households import work_node_of
 from vale.core.config_loader import load_config
-from vale.core.event_log import EventLog
 from vale.world.replay import rebuild_state
 from vale.core.scheduler import run_tick
-from vale.core.world import World
-from vale.domains.society.agents import AgentModule
-from vale.domains.environment.climate import ClimateModule
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
-
-
-def _build(seed: int = 0) -> World:
-    cfg = load_config("brookvale-town-001")
-    w = World(world_id=cfg.world.world_id, event_log=EventLog(":memory:"),
-              start_tick=cfg.world.start_tick, config=cfg,
-              allow_missing_dependencies=True)  # 孤立模块夹具：显式允许缺失依赖
-    attach_test_resource_pools(w)
-    w.register(ClimateModule(rng=random.Random(seed)))
-    w.register(AgentModule(rng=random.Random(seed * 7 + 13)))
-    return w
 
 
 @pytest.fixture
@@ -44,6 +29,26 @@ def world():
     w = _build(0)
     run_tick(w)
     return w
+
+
+def test_simultaneous_deaths_close_the_household_once(world):
+    human = world.state.human
+    first = human.agents["lin_yuan"]
+    home = human.households[first.household_id]
+    assert home.member_ids == [first.agent_id]
+    second = first.model_copy(deep=True, update={"agent_id": "second_member"})
+    human.agents[second.agent_id] = second
+    home.member_ids.append(second.agent_id)
+    for actor in (first, second):
+        actor.health = 0
+        actor.incapacitated = True
+        actor.incapacitated_tick = world.current_tick - world.config.agents.tuning.death.death_grace_ticks
+    run_tick(world)
+    assert not first.alive and not second.alive
+    closures = [e for e in world.event_log.by_type("household_dissolved")
+                if e["payload"]["household_id"] == home.household_id]
+    assert len(closures) == 1
+    assert not home.member_ids and home.head_id is None
 
 
 def _legacy_events() -> list[dict]:
@@ -181,6 +186,25 @@ def test_replay_debt_side_transfer_without_debtor_key_stays_compatible():
     assert state.human.households["hh_li_quan"].debt == pytest.approx(2.0)
 
 
+def test_collection_by_household_does_not_create_fictitious_resident():
+    cfg = load_config("brookvale-town-001")
+    events = [
+        {"tick": 1, "event_type": "debt_formed", "payload": {
+            "debtor_id": "lin_yuan", "creditor_id": "zhao_cuilan",
+            "amount": 5, "resource": "grain", "due_tick": 2}},
+        {"tick": 3, "event_type": "debt_collected", "payload": {
+            "debtor_id": "lin_yuan", "creditor_id": "hh_zhao_cuilan",
+            "creditor_household_id": "hh_zhao_cuilan", "household_id": "hh_lin_yuan",
+            "amount_paid": 5, "resource": "grain", "creditor_grain_after": 6.22,
+            "debtor_grain_after": 44.15}},
+    ]
+    human = rebuild_state(events, cfg).state.human
+    assert set(human.agents) == {"lin_yuan", "zhao_cuilan"}
+    assert human.households["hh_zhao_cuilan"].grain == 6.22
+    assert human.households["hh_lin_yuan"].grain == 44.15
+    assert human.households["hh_lin_yuan"].debt == 0
+
+
 def test_replay_creditor_side_transfer_uses_debtor_household_id():
     """G7 回放：债权侧转移按 debtor_household_id 改挂应收债权，不产生错位债务。"""
     cfg = load_config("brookvale-town-001")
@@ -257,13 +281,15 @@ def test_household_borrow_moves_grain_between_households(world):
     creditor = world.state.human.agents["li_quan"]
     tuning = world.config.agents.tuning
     debtor_hh, creditor_hh = hh(world, debtor), hh(world, creditor)
-    debtor_hh.grain = 0.0
+    for household in world.state.human.households.values():
+        household.grain = 0.0
     creditor_hh.grain = 50.0
     perception = mod._perceive(world, debtor)  # noqa: SLF001
-    perception.creditor_id = creditor.agent_id
+    assert perception.creditor_household_id == creditor_hh.household_id
     total_before = debtor_hh.grain + creditor_hh.grain
     mod._execute(world, debtor, "borrow_grain", perception, tuning)  # noqa: SLF001
     assert debtor_hh.grain + creditor_hh.grain == pytest.approx(total_before)
+    assert sum(h.grain for h in world.state.human.households.values()) == pytest.approx(total_before)
     assert debtor_hh.grain > 0.0
     formed = world.event_log.by_type("debt_formed")[-1]["payload"]
     assert formed["debtor_household_id"] == debtor_hh.household_id

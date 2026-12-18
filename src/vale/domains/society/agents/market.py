@@ -19,7 +19,7 @@ class MarketMixin:
         return tick % mkt.market_day_interval == mkt.market_day_offset
 
     def _market_executor(self, world, household: HouseholdState,
-                         cost: float, tuning: AgentTuning) -> tuple[Optional[AgentState], str]:
+                         home_trip: float, tuning: AgentTuning) -> tuple[Optional[AgentState], str, float]:
         """户主优先 → 最长成年可行动成员；返回 (执行者, 失败原因)。"""
         min_age = tuning.marriage.min_age
         min_stamina = tuning.market.market_min_stamina
@@ -32,23 +32,34 @@ class MarketMixin:
             and age_years(world.state.human.agents[mid].birth_tick, world.current_tick) >= min_age
         ]
         if not members:
-            return None, "dead_or_incap"
+            return None, "dead_or_incap", 0.0
         members.sort(key=lambda a: (a.agent_id != household.head_id, a.birth_tick, a.agent_id))
+        reason = "too_weak"
         for member in members:
-            if member.stamina - cost >= min_stamina:
-                return member, ""
-        return None, "too_weak"
+            market = tuning.market.market_node
+            outward = self._spatial.travel_tu(member.location, market)
+            reserved = self._return_reserved.get(member.agent_id, 0.0)
+            travel = 0.0 if member.location == market else max(0.0, outward + home_trip - reserved)
+            if member.stamina - travel * tuning.utility.move_stamina_per_tu < min_stamina:
+                continue
+            available = self._available_tu.get(member.agent_id, self._work_window_tu(world))
+            if travel > available + 1e-9:
+                reason = "no_time"
+                continue
+            return member, "", travel
+        return None, reason, 0.0
 
     def _settle_market(self, world, tuning: AgentTuning) -> None:
         """集市日结算（Q3）：每户每日最多一次行程，户主优先，体力记执行者。
 
-        计距用 Household.home_node；撮合以家庭库存为单位，禁止同户自交易。
+        集市绕行只能使用未分配时间，不得占用必要休息或重复扣除回家行程。
         """
         mkt = tuning.market
         move_rate = tuning.utility.move_stamina_per_tu
-        skipped = {"dead_or_incap": 0, "too_far": 0, "too_weak": 0}
+        skipped = {"dead_or_incap": 0, "too_far": 0, "too_weak": 0, "no_time": 0}
         participants: list[tuple[HouseholdState, AgentState]] = []
         travel: dict[str, float] = {}
+        travel_time: dict[str, float] = {}
         households = sorted(living_households(world), key=lambda h: h.household_id)
         visitor_limit = tuning.environment.service_capacity_by_node.get(mkt.market_node, {}).get("market_visitors")
         # Rotate the queue by day so a fixed household-id ordering does not permanently exclude the same families.
@@ -64,19 +75,17 @@ class MarketMixin:
             if math.isinf(one_way) or one_way > mkt.market_max_distance_tu:
                 skipped["too_far"] += 1
                 continue
-            cost = 2.0 * one_way * move_rate
-            executor, reason = self._market_executor(world, household, cost, tuning)
+            executor, reason, duration = self._market_executor(world, household, one_way, tuning)
             if executor is None:
-                skipped[reason] += 1
+                skipped[reason] = skipped.get(reason, 0) + 1
                 continue
-            # 004 §3.2-6：当日已在集市（日内动作目标为 market）→ 免往返体力
-            if executor.location == mkt.market_node:
-                cost = 0.0
+            cost = duration * move_rate
             if visitor_limit is not None and len(participants) >= int(visitor_limit):
                 skipped["crowded"] = skipped.get("crowded", 0) + 1
                 continue
             executor.stamina = max(0.0, executor.stamina - cost)
             travel[executor.agent_id] = round(cost, 2)
+            travel_time[executor.agent_id] = round(duration, 3)
             participants.append((household, executor))
 
         trade_count = self._match_market(world, tuning, participants, travel)
@@ -97,6 +106,9 @@ class MarketMixin:
                         "household_id": household.household_id,
                         "member_count": len(household.member_ids),
                         "travel_stamina_cost": travel[executor.agent_id],
+                        "travel_tu": travel_time[executor.agent_id],
+                        "origin_node": executor.location,
+                        "home_node": household.home_node,
                     }
                     for household, executor in participants
                 ],
@@ -161,11 +173,12 @@ class MarketMixin:
                             need_take / ratio,
                             mkt.max_trade_units,
                         )
-                        give_qty = _floor_to_step(give_max, mkt.trade_unit_step)
-                        if give_qty < mkt.trade_unit_step:
+                        give_qty = round(_floor_to_step(give_max, mkt.trade_unit_step), 2)
+                        if give_qty < mkt.trade_unit_step or give_qty > give_max + 1e-9:
                             continue
-                        take_qty = give_qty * ratio
-                        if take_qty > avail_take + 1e-9 or take_qty > need_take + 1e-9:
+                        # 库存精度为百分之一，先确定双方共用的成交量。
+                        take_qty = round(give_qty * ratio, 2)
+                        if take_qty <= 0 or take_qty > min(avail_take, need_take) + 1e-9:
                             continue
                         v_give = mkt.trade_values[give] * give_qty
                         v_take = mkt.trade_values[take] * take_qty
@@ -270,6 +283,7 @@ class MarketMixin:
                 due_tick = tick + credit.due_days
                 buyer_hh.debts.append(
                     DebtRecord(
+                        debt_id=self._next_debt_id(world.current_tick),
                         debtor_household_id=buyer_hh.household_id,
                         creditor_household_id=seller.household_id,
                         amount=round(amount, 2),
@@ -285,6 +299,7 @@ class MarketMixin:
                     tick,
                     "debt_formed",
                     {
+                        "debt_id": buyer_hh.debts[-1].debt_id,
                         "creditor_id": (
                             creditor_head.agent_id if creditor_head else seller.household_id
                         ),

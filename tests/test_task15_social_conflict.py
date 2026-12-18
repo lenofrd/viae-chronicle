@@ -8,38 +8,19 @@
 """
 from __future__ import annotations
 
-import random
+from household_helpers import single_world as _build
 
 import pytest
 from pydantic import ValidationError
 
 from vale.config.schema.agents import DebtDisputeTuning
-from household_helpers import attach_test_resource_pools, hh
+from household_helpers import hh
 from vale.core.config_loader import load_config
-from vale.core.event_log import EventLog
 from vale.world.replay import rebuild_state
 from vale.core.scheduler import run_tick
 from vale.domains.society.state import DebtRecord
-from vale.core.world import World
 from vale.domains.society.agents import AgentModule, _floor_to_step
-from vale.domains.environment.climate import ClimateModule
 from vale.observability.render import render_event
-
-
-def _build(seed: int = 0) -> World:
-    cfg = load_config("brookvale-town-001")
-    w = World(world_id=cfg.world.world_id, event_log=EventLog(":memory:"),
-              start_tick=cfg.world.start_tick, config=cfg,
-              allow_missing_dependencies=True)  # 孤立模块夹具：显式允许缺失依赖
-    attach_test_resource_pools(w)
-    w.register(ClimateModule(rng=random.Random(seed)))
-    w.register(AgentModule(rng=random.Random(seed * 7 + 13)))
-    # 隔离婚配合并，保证家庭/库存按测试构造
-    for m in w.modules:
-        if m.name == "agents":
-            m._settle_marriage = lambda *a, **k: None  # noqa: SLF001
-            m._settle_courtship = lambda *a, **k: None  # noqa: SLF001 婚配已下沉为 court 动作
-    return w
 
 
 @pytest.fixture

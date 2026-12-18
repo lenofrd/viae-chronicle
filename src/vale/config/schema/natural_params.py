@@ -128,6 +128,18 @@ class IrrigationGear(str, Enum):
     DRY = "dry"
 
 
+class CatchmentParams(BaseModel):
+    """生成地形的流域水账。深度单位为 mm，通量按日计算。"""
+
+    soil_capacity_mm: float = Field(gt=0)
+    aquifer_capacity_mm: float = Field(gt=0)
+    field_capacity_fraction: float = Field(gt=0, le=1)
+    evaporation_mm: float = Field(ge=0)
+    drainage_fraction: float = Field(ge=0, le=1)
+    baseflow_fraction: float = Field(ge=0, le=1)
+    water_units_per_mm: float = Field(gt=0)
+
+
 class HydrologyEvolutionParams(BaseModel):
     """单点水位演化与灌溉档派生（确定性、无随机）。
 
@@ -136,6 +148,7 @@ class HydrologyEvolutionParams(BaseModel):
     夹紧 0–1；灌溉档由水位按 ``gear_thresholds``（降序下界）派生。所有数值为地点 [调参]。
     """
 
+    catchment: Optional[CatchmentParams] = None
     recharge_per_mm: float = Field(
         0.002, ge=0, description="有效降水补水系数（按剩余水位空间 × mm 折算）"
     )

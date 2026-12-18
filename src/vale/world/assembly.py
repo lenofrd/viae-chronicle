@@ -27,17 +27,15 @@ from vale.world.scenarios.xigu.events import XiguEventsModule
 DEFAULT_SEED = 20261118
 
 
-def full_modules(seed: int) -> list[Module]:
+def full_modules(seed: int, config=None) -> list[Module]:
     """完整世界：自然 → 生态 → 动物 → 人文 → 场景冲击（溪谷镇长期模拟口径）。
 
     同一 seed 必须产生一致的运行结果（P7 验收）：气候与人物各自使用独立的
     seeded Random，场景冲击直接接收 seed；不再依赖系统熵播种的故事流。
     """
     return [
-        ClimateModule(rng=random.Random(seed)),
-        EcologyModule(),
-        WildlifeModule(),
-        AgentModule(rng=random.Random(seed * 7 + 13)),
+        *ecology_modules(seed, config),
+        AgentModule(rng=random.Random(seed * 7 + 13), health_seed=seed),
         TenancyEconomyModule(),
         XiguEventsModule(seed=seed),
     ]
@@ -52,7 +50,7 @@ def base_town_modules(seed: int = DEFAULT_SEED) -> list[Module]:
     return [
         ClimateModule(rng=random.Random(seed)),
         EcologyModule(),
-        AgentModule(rng=random.Random(seed * 7 + 13)),
+        AgentModule(rng=random.Random(seed * 7 + 13), health_seed=seed),
     ]
 
 
@@ -65,7 +63,7 @@ def viz_modules(seed: int) -> list[Module]:
     return [
         ClimateModule(rng=random.Random(seed)),
         EcologyModule(),
-        AgentModule(rng=random.Random(seed * 7 + 13)),
+        AgentModule(rng=random.Random(seed * 7 + 13), health_seed=seed),
     ]
 
 

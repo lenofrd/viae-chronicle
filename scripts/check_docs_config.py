@@ -13,23 +13,25 @@
 """
 from __future__ import annotations
 
+import glob
 import os
 import re
 
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
-PATH_ROOTS = ("src", "config", "scripts", "tests", "viz", "docs")
+PATH_ROOTS = ("src", "config", "scripts", "tests", "viz", "docs", "decision")
 IGNORED_ROOTS = {"data", ".ai", ".check", ".trae"}
 PATH_RE = re.compile(
     r"(?<![\w./-])((?:%s)/[\w./-]*\.[A-Za-z0-9]+)" % "|".join(PATH_ROOTS)
 )
 TREE_HEADING = "## 仓库结构"
 TREE_ENTRY_RE = re.compile(r"^(\s*)([A-Za-z0-9_.][\w./-]*)(?=\s{2,}\S|\s*$)")
-ENTRY_POINTS = ("scripts/run_xigu.py", "src/vale/cli.py", "viz/sim_worker.py")
+ENTRY_POINTS = ("scripts/research.py", "scripts/run_xigu.py", "src/vale/cli.py", "viz/sim_worker.py")
 
 
 def _markdown_files() -> list[str]:
-    files = [os.path.join(_ROOT, "README.md")]
+    files = [os.path.join(_ROOT, name) for name in ("README.md", "AGENTS.md", "scripts/RESEARCH.md")]
+    files.extend(sorted(glob.glob(os.path.join(_ROOT, "decision", "*.md"))))
     docs_root = os.path.join(_ROOT, "docs")
     for dirpath, _, filenames in os.walk(docs_root):
         for filename in sorted(filenames):

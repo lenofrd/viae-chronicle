@@ -11,6 +11,7 @@ from vale.core.world import PHASE_SOCIETY
 from vale.domains.society.households import home_node_of
 from vale.domains.society.state import AgentState
 from vale.domains.society import social
+from vale.domains.society.community import service_uses
 from vale.domains.society.agents.actions import ActionMixin
 from vale.domains.society.agents.debt import DebtMixin
 from vale.domains.society.agents.decision import DecisionMixin
@@ -42,20 +43,37 @@ class AgentModule(
     phase = PHASE_SOCIETY
     depends_on = ["climate", "ecology"]
 
-    def __init__(self, rng=None) -> None:
+    def __init__(self, rng=None, *, health_seed: int = 0) -> None:
+        self.health_seed = health_seed
         self._spatial: Optional[SpatialIndex] = None
         # 打猎成功率/受伤的随机源：默认独立 Random（故事流非确定），测试传 seeded 实例保证可复现
         self.rng = rng if rng is not None else random.Random()
         self._daily_task_assignments: dict[str, str] = {}
+        self._return_reserved: dict[str, float] = {}
+        self._available_tu: dict[str, float] = {}
+        self._well_visits: int | None = None
+        self._loan_day = None
+        self._loans_today = 0
         # 当日结亲意向：agent_id -> target_id。日内由 court 动作写入，
         # 日末 _settle_courtship 结算互为目标的配对后清空。
         self._courtship_offers: dict[str, str] = {}
 
     def step(self, world) -> None:
+        self._well_visits = service_uses(world, "well", "collect_water")
+        try:
+            self._step_day(world)
+        finally:
+            self._well_visits = None
+            self._available_tu.clear()
+            self._return_reserved.clear()
+
+    def _step_day(self, world) -> None:
         cfg = world.config.agents
         if self._spatial is None:
             self._spatial = SpatialIndex(world.config.spatial)
         self._ensure_agents(world, cfg)
+        if not any(agent.alive for agent in world.state.human.agents.values()):
+            return
         tuning = cfg.tuning
         # 任务16 阶段二：同户/亲缘默认 known（纯函数，运行时每 tick 与 replay 末尾共用，
         # 裁决 §3.1；不写事件避免开局刷屏）

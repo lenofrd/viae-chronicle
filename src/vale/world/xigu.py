@@ -159,6 +159,9 @@ def build_xigu_agents_config(
         ),
     }
     tuning.gathering.actions.update(new_actions)
+    # Generated valleys have a separate game pool on the trail.
+    if "hunt" in tuning.gathering.actions:
+        tuning.gathering.actions["hunt"].target_node = "game_trail"
     tuning.action.fulfill.update({
         "gather_firewood": {"economy": 1.0},
         "gather_herbs": {"economy": 1.1},
@@ -312,7 +315,21 @@ def build_xigu_agents_config(
             f"Brookvale seed must contain 40 residents in 30 households; "
             f"got {len(agents)} residents in {len({agent.household_id for agent in agents})} households"
         )
+    validate_gathering(tuning.gathering.actions, result.resources)
     return AgentsConfig(tuning=tuning, agents=agents)
+
+
+def validate_gathering(actions, pools):
+    """Validate generated-town bindings before any stocks are initialized."""
+    products = {"game": {"meat"}, "herbs_and_hardwood": {"herbs", "hardwood"}}
+    for name, action in actions.items():
+        pool = pools.get(action.target_node)
+        if pool is None or pool.restricted:
+            raise ValueError(f"{name}: unavailable resource node {action.target_node}")
+        kind = pool.resource_type
+        if (action.harvests_resource_type not in (None, kind)
+                or action.output_field not in products.get(kind, {kind})):
+            raise ValueError(f"{name}: {kind} cannot supply {action.output_field}")
 
 
 def validate_xigu_town(result: XiguGenerationResult,

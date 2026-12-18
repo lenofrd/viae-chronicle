@@ -1,36 +1,16 @@
 from __future__ import annotations
 
+from household_helpers import make_world
 import pytest
 
 from vale.core.calendar import DAYS_PER_YEAR
-from vale.core.config_loader import LoadedConfig, load_config
-from vale.core.event_log import EventLog
 from vale.world.replay import rebuild_state
-from vale.core.world import World
-from vale.domains.society.agents import AgentModule
 from vale.domains.society.governance import (
     cast_council_vote, cast_election_vote, close_nominations,
     nominate_candidate, open_election, propose_council_decision,
     recognize_election, register_representative, submit_appeal,
     tally_election, resolve_appeal,
 )
-from vale.world.xigu import build_xigu_agents_config, generate_xigu_town
-
-
-def make_world():
-    base = load_config("brookvale-town-001")
-    generated = generate_xigu_town(base_spatial=base.spatial)
-    config = LoadedConfig(
-        world=base.world, natural_params=base.natural_params,
-        spatial=generated.spatial,
-        agents=build_xigu_agents_config(generated, base.agents.tuning, base.agents),
-        terrain=generated.terrain,
-        resources=generated.resources,
-    )
-    log = EventLog(":memory:")
-    world = World(config.world.world_id, log, config.world.start_tick, config)
-    AgentModule()._ensure_agents(world, config.agents)
-    return world, log, config
 
 
 def register_all(world):

@@ -98,6 +98,7 @@ def make_resource_catalog() -> dict[str, ResourcePoolSpec]:
     return {
         "river_town": ResourcePoolSpec(
             resource_id="river_town", resource_type="fish",
+            density_growth=True, density_encounter=True,
             current_stock=90, max_stock=140,
             regeneration_per_tick=5, extraction_limit_per_tick=12,
             seasonal_weights={"spring": .8, "summer": 1, "autumn": 1.2, "winter": .35}),

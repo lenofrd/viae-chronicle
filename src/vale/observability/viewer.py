@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sqlite3
+from pathlib import Path
 from typing import Any, Optional
 
 from vale.core.calendar import (
@@ -28,7 +29,7 @@ class ReadonlyEventStore:
         if not os.path.exists(db_path):
             raise FileNotFoundError(f"事件库不存在：{db_path}（请先执行 cli.py run N）")
         # mode=ro：任何写操作都会被 SQLite 引擎拒绝
-        self.conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        self.conn = sqlite3.connect(Path(db_path).absolute().as_uri() + "?mode=ro", uri=True)
         self.conn.row_factory = sqlite3.Row
         # 轻量校验表存在（schema 不符时给明确提示，不静默）
         try:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import blake2b
 from typing import Optional
 
 from vale.config.schema.agents import AgentTuning
@@ -181,7 +182,7 @@ class LifecycleMixin:
         agent.death_cause = "aging"
 
     def _determine_death_cause(self, agent: AgentState, tuning: AgentTuning) -> str:
-        """死因归类（失能时确定）：aging > starvation > injury > illness。"""
+        """保留明确的触发原因，无法归因时只记录健康耗尽。"""
         if agent.death_cause is not None:
             return agent.death_cause
         phys = tuning.physiology
@@ -192,7 +193,7 @@ class LifecycleMixin:
                 agent.incapacitated_tick is not None and \
                 agent.incapacitated_tick - agent.last_injury_tick <= window:
             return "injury"
-        return "illness"
+        return "health_bottomed"
 
     def _guardian(self, world, agent: AgentState, tuning: AgentTuning) -> Optional[AgentState]:
         """依赖者的监护人（D9）：在世父母中存粮多者优先（并列取母亲），避免只吃一方饿死另一方。"""
@@ -224,6 +225,31 @@ class LifecycleMixin:
         hh = household_of(world, agent)
         return any(getattr(hh, f, 0.0) > 0 for f in world.config.agents.tuning.physiology.food_fields)
 
+    def _illness(self, world, agent, tuning):
+        """抽象短病程。按人日独立抽样，避免改变狩猎等行动的随机序列。"""
+        cfg = tuning.health
+        if agent.incapacitated or agent.health <= tuning.death.incapacitation_health_threshold:
+            return
+        prior = agent.illness_days_left
+        draw = None
+        if not prior:
+            if not cfg.illness_daily_risk:
+                return
+            key = f"{self.health_seed}/{agent.agent_id}/{world.current_tick}".encode()
+            draw = int.from_bytes(blake2b(key, digest_size=8).digest(), "big") / 2**64
+            if draw >= cfg.illness_daily_risk:
+                return
+        before = agent.health
+        agent.illness_days_left = (prior or cfg.illness_days) - 1
+        agent.health = max(0.0, before - cfg.illness_daily_loss)
+        if agent.health <= tuning.death.incapacitation_health_threshold:
+            agent.death_cause = "illness"
+        world.event_log.append(world.current_tick, "illness_day", {
+            "agent_id": agent.agent_id, "onset": not prior, "draw": draw,
+            "risk": cfg.illness_daily_risk, "days_left": agent.illness_days_left,
+            "health_before": before, "health_after": agent.health,
+        })
+
     def _process_one(self, world, agent: AgentState, tuning: AgentTuning) -> None:
         phys = tuning.physiology
 
@@ -239,11 +265,18 @@ class LifecycleMixin:
         # 1. 每日自然生理演化（A1 饥饿增长；A4 饥饿过高掉健康）—— 对失能者也发生（无法进食只会更糟）
         agent.hunger = min(100.0, agent.hunger + phys.hunger_gain_per_tick)
         if agent.hunger > phys.hunger_health_damage_threshold:
+            before = agent.health
             agent.health = max(0.0, agent.health - phys.hunger_health_damage)
+            if agent.health < before:
+                world.event_log.append(world.current_tick, "hunger_damage", {
+                    "agent_id": agent.agent_id, "hunger": agent.hunger,
+                    "health_before": before, "health_after": agent.health,
+                })
 
         # 1b. 冬季保暖（任务11）：无布御寒扣健康，每人每日至多一条 cold_exposure
         season = EnvironmentQuery.season(world)
         self._apply_cold_exposure(world, agent, tuning, season)
+        self._illness(world, agent, tuning)
 
         # 2. 生命状态门控（任务10）：health 触底 → 失能，停止一切主动动作；事件只写一次
         if self._incapacitate_if_needed(world, agent, tuning):
@@ -292,6 +325,14 @@ class LifecycleMixin:
             )
             slot += 1
             tu_remaining -= tu_cost
+        else:
+            if tu_remaining >= 1.0 - 1e-9:
+                raise RuntimeError("intraday slot limit reached with usable time")
+            if tu_remaining > 1e-9:
+                self._execute(
+                    world, agent, "rest", self._perceive(world, agent), tuning,
+                    slot=slot + 1, tu_spent=tu_remaining, tu_remaining=0.0, idle=True,
+                )
 
     def _incapacitate_if_needed(self, world, agent: AgentState, tuning: AgentTuning) -> bool:
         """health 触底且尚未失能 → 标记失能、写一次 agent_incapacitated。返回是否本 tick 刚失能。
@@ -378,6 +419,9 @@ class LifecycleMixin:
             return
         before = agent.health
         agent.health = max(0.0, before - actual_loss)
+        if (not agent.incapacitated and agent.death_cause is None
+                and agent.health <= tuning.death.incapacitation_health_threshold < before):
+            agent.death_cause = "cold_exposure"
         world.event_log.append(
             world.current_tick,
             "cold_exposure",
@@ -407,6 +451,12 @@ class LifecycleMixin:
                 return ["eat", "rest"]
         return _candidate_actions(tuning)
 
+    def _recovery_gate(self, agent: AgentState, tuning: AgentTuning) -> float:
+        gate = tuning.health.health_recovery_stamina_threshold
+        cap = self._stamina_cap(agent, tuning)
+        # 仅在绝对门槛不可达的年龄段按体力上限折算。
+        return cap * gate / 100 if cap <= gate else gate
+
     def _recover_health(self, world, agent: AgentState, tuning: AgentTuning) -> None:
         """饥饿低于阈值且体力高于阈值时回血，封顶 100；仅数值实际变化时写 health_recovered。
 
@@ -415,7 +465,7 @@ class LifecycleMixin:
         h = tuning.health
         if agent.hunger >= h.health_recovery_hunger_threshold:
             return
-        if agent.stamina <= h.health_recovery_stamina_threshold:
+        if agent.stamina <= self._recovery_gate(agent, tuning):
             return
         before = agent.health
         age = age_years(agent.birth_tick, world.current_tick)

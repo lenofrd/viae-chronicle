@@ -9,37 +9,25 @@
 """
 from __future__ import annotations
 
+from household_helpers import agent_world as _build
 import random
 
 import pytest
 
-from household_helpers import attach_test_resource_pools, hh
+from household_helpers import hh
 from vale.core.calendar import DAYS_PER_YEAR
-from vale.core.config_loader import load_config
-from vale.core.event_log import EventLog
 from vale.domains.society.households import work_node_of
 from vale.core.scheduler import run_tick
 from vale.domains.society.state import AgentState, HouseholdState
-from vale.core.world import World
 from vale.config.schema.agents import AgentSex
 from vale.config.schema.natural_params import Season
 from vale.domains.society.agents import AgentModule, SpatialIndex, expected_yield
-from vale.domains.environment.climate import ClimateModule
 from vale.observability.render import render_event
 
 
 # --------------------------------------------------------------------------- #
 # 基础设施
 # --------------------------------------------------------------------------- #
-def _build(seed: int = 0) -> World:
-    cfg = load_config("brookvale-town-001")
-    w = World(world_id=cfg.world.world_id, event_log=EventLog(":memory:"),
-              start_tick=cfg.world.start_tick, config=cfg,
-              allow_missing_dependencies=True)  # 孤立模块夹具：显式允许缺失依赖
-    attach_test_resource_pools(w)
-    w.register(ClimateModule(rng=random.Random(seed)))
-    w.register(AgentModule(rng=random.Random(seed * 7 + 13)))
-    return w
 
 
 @pytest.fixture

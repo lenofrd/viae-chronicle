@@ -184,12 +184,11 @@ def surface_between(a: SpatialNode, b: SpatialNode, cfg) -> tuple[str, float]:
     return "compacted_earth", 1.0
 
 
-@lru_cache(maxsize=12000)
-def grid_route(start: tuple[float, float], goal: tuple[float, float], cfg):
-    """Least-cost 8-neighbour route on the terrain raster; deep mountain is impassable."""
-    source, target = (round(start[0]), round(start[1])), (round(goal[0]), round(goal[1]))
-    if source == target:
-        return 0.0, (source,)
+@lru_cache(maxsize=256)
+def _grid_routes(source, goals, cfg):
+    """One Dijkstra search per origin, stopping when the last destination settles."""
+    pending = set(goals)
+    routes = {}
     def inside(x, y):
         return 0 <= x < cfg.map_width and -cfg.map_height // 2 <= y < cfg.map_height // 2
     def multiplier(x, y):
@@ -204,17 +203,18 @@ def grid_route(start: tuple[float, float], goal: tuple[float, float], cfg):
             return cfg.footpath_multiplier
         return 1.0
     queue, distances, previous = [(0.0, source)], {source: 0.0}, {}
-    while queue:
+    while queue and pending:
         cost, point = heapq.heappop(queue)
         if cost != distances.get(point):
             continue
-        if point == target:
-            path, cursor = [target], target
+        if point in pending:
+            pending.remove(point)
+            path, cursor = [point], point
             while cursor in previous:
                 cursor = previous[cursor]
                 path.append(cursor)
             path.reverse()
-            return cost, tuple(path)
+            routes[point] = cost, tuple(path)
         x, y = point
         for dx, dy in ((1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)):
             nx, ny = x + dx, y + dy
@@ -228,19 +228,20 @@ def grid_route(start: tuple[float, float], goal: tuple[float, float], cfg):
                 distances[(nx, ny)] = candidate
                 previous[(nx, ny)] = point
                 heapq.heappush(queue, (candidate, (nx, ny)))
-    return math.inf, ()
+    return routes
 
 
 def make_roads(nodes: list[SpatialNode], cfg) -> list[RoadSegment]:
     """Build a least-cost raster MST and local branches; deep mountain stays closed."""
     routable = [n for n in nodes if not n.attributes.get("restricted")]
+    points = tuple((round(n.attributes["x"]), round(n.attributes["y"])) for n in routable)
     candidates = []
     for i, a in enumerate(routable):
-        for b in routable[i + 1:]:
-            cost, path = grid_route((a.attributes["x"], a.attributes["y"]),
-                                     (b.attributes["x"], b.attributes["y"]), cfg)
-            if not path:
+        routes = _grid_routes(points[i], points[i + 1:], cfg)
+        for j, b in enumerate(routable[i + 1:], i + 1):
+            if points[j] not in routes:
                 continue
+            cost, path = routes[points[j]]
             distance = math.hypot(a.attributes["x"] - b.attributes["x"],
                                   a.attributes["y"] - b.attributes["y"])
             terrains = {a.attributes.get("terrain"), b.attributes.get("terrain")}

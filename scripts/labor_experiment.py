@@ -1,9 +1,7 @@
 """隔离实验：秋收帮工与春夏协作。只生成统计，不向正式世界写入。"""
-import argparse
 from collections import Counter, defaultdict
 import json
 
-from scripts.food_experiment import simulate
 from vale.contracts.queries import EnvironmentQuery, SpatialQuery
 from vale.core.calendar import DAYS_PER_YEAR
 from vale.domains.society.agents import AgentModule
@@ -157,11 +155,3 @@ class LaborTrial:
             if p["action"] == "fish":
                 y["fish"] += round(p["fish_after"] - p["fish_before"], 2)
         return dict(mode=self.mode, jobs=self.metrics, yearly=yearly, payouts_cents=self.payouts)
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["stay", "reap", "cooperate"])
-    parser.add_argument("--seed", type=int, default=20261118)
-    args = parser.parse_args()
-    print(json.dumps(simulate(args.seed, 720, False, policy=LaborTrial(args.mode)), ensure_ascii=False))

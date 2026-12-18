@@ -10,6 +10,8 @@ ADR 009 §2.4/§2.5：本契约是按资源类型路由到状态所有者的门�
 """
 from __future__ import annotations
 
+from math import isfinite
+
 from vale.domains.environment import hydrology
 from vale.domains.environment.resources import harvest_from_pool
 from vale.domains.wildlife import wildlife
@@ -17,6 +19,14 @@ from vale.domains.wildlife import wildlife
 
 class ResourceService:
     """资源获取命令的统一入口（采集/捕鱼/打猎/取水）。"""
+
+    @staticmethod
+    def encounter_factor(world, node_id: str) -> float:
+        """Physical encounter probability multiplier at harvest, never a decision input."""
+        pool = world.state.wildlife.pools.get(node_id)
+        if pool is None or not pool.density_encounter:
+            return 1.0
+        return min(1.0, pool.current_stock / pool.max_stock) if pool.max_stock else 0.0
 
     @staticmethod
     def harvest(world, node_id: str, requested: float, *, agent_id: str = "",
@@ -28,7 +38,12 @@ class ResourceService:
         拒绝，不做原额给付，否则资源守恒可被绕过。无采集行为的世界不会走到
         这里——启动校验已拦住「有采集动作却无池目录」的配置。
         """
-        requested = max(0.0, float(requested))
+        requested = float(requested)
+        if not isfinite(requested):
+            raise ValueError("non-finite harvest request")
+        if node_id in world.state.environment.ecological_resources and node_id in world.state.wildlife.pools:
+            raise ValueError(f"ambiguous resource ownership: {node_id}")
+        requested = max(0.0, requested)
         if world.state.environment.ecological_resources.get(node_id) is not None:
             return harvest_from_pool(
                 world, node_id, requested,

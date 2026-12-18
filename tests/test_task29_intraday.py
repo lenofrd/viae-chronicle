@@ -9,35 +9,19 @@
 """
 from __future__ import annotations
 
+from household_helpers import agent_world as _build
 from vale.domains.society.households import home_node_of, work_node_of
 
-import random
 
 import pytest
 from pydantic import ValidationError
 
-from household_helpers import attach_test_resource_pools
 from vale.config.schema.agents import ActionTuning
 from vale.config.schema.natural_params import Season
-from vale.core.config_loader import load_config
-from vale.core.event_log import EventLog
 from vale.core.scheduler import run_tick
-from vale.core.world import World
 from vale.domains.society.agents import AgentModule, SpatialIndex
-from vale.domains.environment.climate import ClimateModule
 
 WORK_WINDOW = {"spring": 10.0, "summer": 9.0, "autumn": 10.0, "winter": 6.0}
-
-
-def _build(seed: int = 0) -> World:
-    cfg = load_config("brookvale-town-001")
-    w = World(world_id=cfg.world.world_id, event_log=EventLog(":memory:"),
-              start_tick=cfg.world.start_tick, config=cfg,
-              allow_missing_dependencies=True)  # 孤立模块夹具：显式允许缺失依赖
-    attach_test_resource_pools(w)
-    w.register(ClimateModule(rng=random.Random(seed)))
-    w.register(AgentModule(rng=random.Random(seed * 7 + 13)))
-    return w
 
 
 @pytest.fixture
@@ -86,6 +70,18 @@ def test_daily_tu_budget_exhausted_with_contiguous_slots(world):
 # =========================================================================== #
 # 体力分级：重活 Δ100 / 轻活 0 / rest 1 TU 回满
 # =========================================================================== #
+def test_fractional_idle_preserves_stamina_and_market_time(world, monkeypatch):
+    mod = _module(world)
+    actor = world.state.human.agents["lin_yuan"]
+    actor.stamina = 23.0
+    monkeypatch.setattr(mod, "_work_window_tu", lambda world: 0.8)
+    mod._run_intraday(world, actor, world.config.agents.tuning)
+    assert actor.stamina == 23.0
+    assert mod._available_tu[actor.agent_id] == pytest.approx(0.8)
+    slot = world.event_log.by_type("agent_action_taken")[-1]["payload"]
+    assert slot["idle"] and slot["tu_spent"] == slot["uncommitted_idle_tu"] == 0.8
+
+
 def test_heavy_action_drains_full_stamina(world):
     """farm 4 TU 重活 = 25×4 = 100 劳动体力，满体力执行后归零。"""
     mod = _module(world)
@@ -196,6 +192,26 @@ def test_travel_tu_counts_against_work_window(world):
     ev = world.event_log.by_type("agent_action_taken")[-1]["payload"]
     assert ev["round_trip_tu"] == pytest.approx(travel)
     assert ev["tu_spent"] == pytest.approx(4.0 + travel)
+
+
+def test_homeward_leg_is_paid_once(world):
+    mod = _module(world)
+    tuning = world.config.agents.tuning
+    lin = world.state.human.agents["lin_yuan"]
+    lin.location = home_node_of(world, lin)
+    field = work_node_of(world, lin)
+    distance = mod._spatial.travel_tu(lin.location, field)
+    assert distance > 0
+    p = mod._perceive(world, lin)
+    mod._execute(world, lin, "farm", p, tuning)
+    first = world.event_log.by_type("agent_action_taken")[-1]["payload"]
+    assert first["round_trip_tu"] == pytest.approx(2 * distance)
+    p = mod._perceive(world, lin)
+    assert p.travel_cost(p.home_node) == pytest.approx(0)
+    assert p.travel_cost("well") == pytest.approx(
+        mod._spatial.travel_tu(field, "well") + mod._spatial.travel_tu("well", p.home_node) - distance
+    )
+    assert p.travel_cost("unmapped") == float("inf")
 
 
 def test_decide_never_picks_action_exceeding_remaining_tu(world):
