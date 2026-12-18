@@ -1,10 +1,22 @@
-﻿# 观察层：CLI 只读事件流查看器
+# 观察层：CLI 只读事件流查看器
 
-> **能力状态**（E1 审计 2026-11-22）：**已实现**——对应 `src/vale/observability/`（CLI 只读工具）。观察层按裁决 5 保留独立，不并入 kernel。逐项依据见[设计树对齐审计](../../audits/ecology-foundation/design-tree-alignment.md)。
+> [单镇首版](../../00-overview.md) · 查完整包首选 `python delivery/read.py --valley --event 6704263`。当前仓库 CLI 的 list、timeline、day 和 export 已改为只读游标，旧冻结源码仍可能先读完整张表。
+
+---
+
+> **阶段记录**（E1 审计 2026-11-22）：**已实现**——对应 `src/vale/observability/`（CLI 只读工具）。观察层按裁决 5 保留独立，不并入 kernel。逐项依据见[设计树对齐审计](../../audits/ecology-foundation/design-tree-alignment.md)。
+
+## 大库读取
+
+先按[快速开始](../../../../README.md)生成七天样例，或把示例路径换成自己的已关闭数据库。直接查第一版交付库请用 `delivery/read.py --valley`，旧版 `source.zip` 内的命令行没有本次修复。
+
+- 列表、人物、单日和导出按事件号有序读取。没有人物筛选时由 SQLite 限制返回量。有人物条件时逐条匹配，达到数量即停止。稀有姓名可能仍需扫描很长的范围。
+- 显示前会预读匹配行以解析姓名，再读取一次渲染。Markdown 为生成表头统计也读两遍。CSV 与 JSONL 逐条导出。`--all` 仍可能产生大量终端输出或占用大量磁盘。
+- 桌面工具依赖列表。一次加载超过 100,000 条或原始载荷累计超过 33,554,432 个字符时会中止并提示改用 CLI。这两个阈值不代表进程内存上限。
 
 ## 1. 目的与定位
 
-老板无法直接读 `events.db`；现有 `cli run` 只渲染部分叙事、`agent <name>` 只看最近 5 条。本观察层提供一套**只读** CLI，让老板能在终端完整、可读地查看事件流，并可按人 / 日期 / 事件类型筛选，导出 Markdown / CSV / JSONL。
+可通过只读命令查看 `events.db`。现有 `cli run` 只渲染部分叙事、`agent <name>` 只看最近 5 条。本观察层提供一套**只读** CLI，允许用户在终端完整、可读地查看事件流，并可按人 / 日期 / 事件类型筛选，导出 Markdown / CSV / JSONL。
 
 **定位**：纯读侧工具，不是模拟机制。不写库、不建表、不改模拟逻辑、不改已批准参数。
 
@@ -19,12 +31,12 @@
 
 均挂在 `cli.py events` 子命令族下，全局可选 `--db <path>` 与 `--debug`（两者放在子命令前或后都生效）。
 
-**默认库**：`data/worlds/brookvale-town-001/cli_run.db`，由 `python src/vale/cli.py run <days>` 生成，**每次 run 覆盖重建**。查看前需先跑一次 `run` 落盘。
+**默认库**：`data/worlds/brookvale-town-001/cli_run.db`，由 `python src/vale/cli.py run <days>` 生成，**每次 run 覆盖重建**。已有事件库时直接用 `--db`，不要重新运行模拟。
 
 **`--db` 用法**：指向任意事件库（只读打开），例如查看 `events.db`：
 
 ```powershell
-python src/vale/cli.py events --db data/worlds/brookvale-town-001/events.db list --limit 10
+python -m vale.cli events --db .check/town-seven/events.db list --limit 10
 ```
 
 库不存在或 schema 不符（缺 `events` 表）时给出明确提示并以非零码退出，绝不写库。
@@ -46,7 +58,7 @@ python src/vale/cli.py events --db data/worlds/brookvale-town-001/events.db list
 | `--agent <name>` | 只保留 `payload.agent_name == name` 的事件（天气/换季事件无该字段，自然排除） |
 | `--type <t>` | 按 `event_type` 过滤，可重复传或逗号分隔 |
 | `--from <expr>` / `--to <expr>` | 范围下界 / 上界（**均包含**）。`<expr>` 为纯数字 → tick；含「年月日」→ 日期，换算成 tick 后比较 |
-| `--limit <N>` | 最多返回 N 条；`--all` 全量（默认 limit=50 防刷屏） |
+| `--limit <N>` | 最多返回 N 条；`--all` 全量（list、day 和 export 默认 50 条，timeline 默认不限） |
 | `--reverse` | 倒序（最新在前） |
 
 ## 5. 日期解析（一律走 `calendar.py`）

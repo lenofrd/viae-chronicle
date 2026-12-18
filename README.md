@@ -1,76 +1,76 @@
-# Vale Chronicle
+# Vale Chronicle · 溪谷镇
 
-[人与社会并重的世界规划](decision/01-world-plan.md) · [实验与诊断](scripts/RESEARCH.md)
+一个由规则驱动的山谷模拟器。气候、水、植被和动物种群独立演化。居民在有限的时间和信息下劳动、组建家庭、借贷和分家。AI 用于研究和事后叙述，模拟过程中不调用语言模型。
 
-修仙界边缘凡人小镇 Brookvale 的文字人生模拟器。
+[读六十年镇史](delivery/结局.md) · [看对照实验](delivery/对照.md) · [查验收证据](delivery/验收.md) · [运行与复核](scripts/RESEARCH.md) · [设计索引](docs/design/00-overview.md)
 
-世界按逻辑时间 Tick 自演化，NPC 自主生活、拉扯、成长；任何角色从出生到死亡的全部经历——流水账、关键转折、传记——都可随时查阅。
+## 第一版跑出了什么
 
-**这不是种田游戏，也不是挂机 RPG。** 核心产物是「可持续产出、因果可追溯的个体人生档案」。
+正式世界以 40 人开局。种子 `20261121` 的 21,600 天里共有三代、104 名居民。最后一户在第 10,184 天解散，之后山谷又运行了 11,416 天。另一种子 `20261118` 在第 30 年末仍有 20 人。这些是特定规则下的模拟结果，不能用于估计真实人口消亡率。
 
-## 设计哲学
+首版做过 60 年整段重演，覆盖 13,299,236 条事件和 61 个存档时点。当前范围是一个小镇与相连自然区域。百年性能、跨聚落迁移和常驻托管尚未验证。储水容量、食物保存和即时信用撮合仍是重要简化。
 
-**环境是主语，人是谓语。** 气候、灾害、制度逼迫人做选择，选择累积又改变环境；命运必须因果可循。
+## 按手头的文件选择入口
 
-- 纯规则驱动，不接 LLM 实时推理；LLM 只做事后叙事渲染。
-- 确定性、可重放、低算力，可快进跑几百年。
-- 事件是真相，状态是投影；所有状态改变写入 SQLite 事件流。
-- 机制与配置分离；业务数值在 YAML，schema 用 Pydantic。
+| 你有什么 | 可以做什么 |
+|---|---|
+| 只有 Git 仓库 | 阅读四份交付说明、检查源码和测试。交付文中的数据库与表格链接需要本地完整包。 |
+| 另有环境和生态种子包 | 生成新世界、做无人对照或研究策略。只设置随机种子无法替代外部数据。 |
+| 另有完整 `delivery/` | 校验封存文件、查询人物和事件、用冻结源码复现。正式世界在 `valley/`，根目录及 `individual/` 是两个早期对照。 |
+
+### 验证开发环境
+
+仓库根目录，Python 3.11 或更高。首版封存环境是 Windows、Python 3.14.2。
+
+```powershell
+python -m pip install -e ".[dev]"
+python scripts/check_docs_config.py
+python -m pytest -q tests/test_evidence_contracts.py
+```
+
+### 生成一个短期世界
+
+先将 `VALE_SEED_CACHE` 指向同时包含 `environment_seed_v2/` 和 `ecology_seed_v1/` 的目录。以下命令要求输出目录尚不存在。示例取正式世界的种子和生产偏好参数，只运行前七天。
+
+```powershell
+python -m scripts.check_seed --seed all
+python -m scripts.joint_audit .check/town-seven --seed 20261121 --days 7 --drive-spread 0.1 --snapshots --memory-days 14
+```
+
+运行后检查 `complete.json` 和 `report.json`。已有同名输出时换新目录。研究策略、断点与跨版本比较见[研究说明](scripts/RESEARCH.md)。
+
+### 直接查封存历史
+
+只需 Python 标准库和完整交付包。第 10,135 天杨阿寿借出五份鱼，可沿最后一条命令看到两户借贷前后的库存。
+
+```powershell
+python delivery/verify.py
+python delivery/read.py --valley --year 28
+python delivery/read.py --valley --person child_25
+python delivery/read.py --valley --event 6704263
+```
+
+大型事件库优先用上述索引查询。旧快照里的 `vale.cli events list` 会先加载整库，即使 `--limit 1` 也可能耗尽系统内存。当前工作区的流式读取修复不改变旧源码压缩包。
+
+省略 `--valley` 会查询共同权重对照。同一编号在不同世界可能指不同的人。重演与恢复步骤见[封存版复现说明](delivery/复现.md)。
 
 ## 仓库结构
 
 ```text
-src/vale/    规则、世界组装、事件日志与观察层
-config/      世界与共享参数
-scripts/     研究入口、实验策略和检查工具
-tests/       自动化验证
-decision/    产品方向与决策
-docs/        系统设计与协作历史
-viz/         可选的本地观察界面
+src/vale/    模拟引擎、领域规则、契约与观察层
+config/      世界配置、外部数据契约和共享参数
+scripts/     研究、审计、索引、续跑和回归
+tests/       行为与架构测试
+decision/    世界规划、当前进展和证据索引
+docs/        设计、架构决策与协作历史
+delivery/    交付说明、查询和校验工具；大型档案另存
+viz/         可选的本地 Tk 界面和测试
 ```
 
-## 快速开始
+## 协作与变更
 
-在仓库根使用 Python 3.11+。安装和环境数据见[研究说明](scripts/RESEARCH.md)。
+以[世界规划第二版](decision/01-world-plan.md)和[执行记录](decision/02-progress.md)为起点。通过 Issue 记录问题、种子、版本、事件号与复现步骤。向 `main` 合并走 Pull Request，由其他维护者审核。分支状态见[协作说明](docs/collab/PROGRESS.md)。
 
-```bash
-python -m pytest -q tests/test_research.py
-python -m scripts.research --baseline-only
-```
-
-研究模拟使用内存库。查阅已有存档可用 `viz/app.py` 或[事件查看器](docs/design/systems/observability/01-event-viewer-cli.md)。持久化入口 `scripts/run_xigu.py` 可能覆盖 events.db。运行前请确认输出位置。
-
-## 进展与历史
-
-[协作进展](docs/collab/PROGRESS.md) · [2026-11-26 阶段记录](docs/collab/history-2026-11-26.md)
-
-## 协作方式
-
-本仓库面向多人协作，`main` 受保护，**所有改动走 Pull Request**。
-
-- **有疑问、发现数据异常、想提需求**：在 GitHub 仓库开 **Issue**，写清涉及的分支/commit、事件样本、复现步骤。
-- **想改代码或文档**：从 `main` 开分支 → 提 PR → 在网页上回复 Review 评论；不要直接 push `main`。
-- **合并**：至少 1 人审核通过后由维护者合并；PR 作者不能自审。
-- **讨论入口**：Issue / PR 评论 / Review；不另建本地问答文件。
-- 不依赖未合入分支或未稳定事件；`conflict_*` / `debt_deferred` 等事件自任务 15 合入起可用；`acquaintance_changed` 自任务 16 起可用；`conflict_negotiation_round` 的 `social_adjustment` / `proposal_basis`（round=1）与 `initiator_name` / `responder_name`（round=1/2）自任务 17 起可用（只读元数据，旧库事件缺字段时渲染自动回退）；`impression_formed` / `impression_changed` 自任务 18 P1 起可用（依赖 PR #8 合入链）。
-
-## 文档
-
-- `docs/design/00-overview.md`：设计总索引。
-- `docs/design/decisions/`：架构决策记录。
-- `docs/design/systems/observability/`：事件查看器与字段字典。
-- `docs/design/systems/society/agents/11-life-course.md`：生命历程与家庭模型。
-- `docs/design/systems/society/agents/12-population-and-marriage.md`：婚配与生育模型。
-- `docs/design/decisions/007-population-and-marriage.md`、`008-household-coordination-nutrition-and-voluntary-reserves.md`：婚育与家庭协作决策。
-- `docs/design/locations/brookvale-town/`：溪谷镇剧本。
-- `docs/design/locations/xigu-town-worldgen.md`：西谷镇世界生成。
-- `docs/collab/PROGRESS.md`：面向协作者的已合入事实与 WIP 边界。
-
-## 红线
-
-1. 不接 LLM 实时推理。
-2. 事件溯源：状态是投影，事件是真相；不改写旧事件。
-3. 机制与配置分离，不硬编码业务数值。
-4. 观察层只读：不写库、不建表；运行控制只控制模拟进程，不直接写状态。
-5. 守恒与可追溯：资源与债务不得凭空产生或消失。
-6. 不擅自修改已批准参数；改动单列「原值→新值→理由→影响」。
+- 观察工具只读。`python -m vale.cli run` 会重建自己的 `cli_run.db`。查询已有库请用[事件查看器](docs/design/systems/observability/01-event-viewer-cli.md)。
+- 保留原始历史、失败样本和配置。规则调整记录原值、新值、依据和影响，单独做配对实验。
+- 纯重构要核对事件、收支和状态。完整续跑还需要随机数与模块内部累积量，单独一个 SQLite 文件不足以保证未来一致。

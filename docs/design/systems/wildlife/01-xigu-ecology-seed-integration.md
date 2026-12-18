@@ -1,6 +1,10 @@
-﻿# Xigu Ecology Seed v1 接入（E 轨数据线）短设计
+# Xigu Ecology Seed v1 接入（E 轨数据线）短设计
 
-> **能力状态**：EX-0 已实现（2026-11-26 老板裁决有条件批准后落地：契约冻结、静态校验、完整性验证，落地注记见 §5）；E3–E5 运行时消费未实现（裁决**暂缓**），EX-1/2/3 与落格消费保持规划。
+> [单镇首版](../../00-overview.md) · Ecology Seed v1 已与环境包共同校验。冻结输入中的 initial_state.quantity_value 为空，不能把模拟初始化数量引用为实测数量。
+
+---
+
+> **阶段记录**：EX-0 已实现（2026-11-26 老板裁决有条件批准后落地：契约冻结、静态校验、完整性验证，落地注记见 §5）；E3–E5 运行时消费未实现（裁决**暂缓**），EX-1/2/3 与落格消费保持规划。
 > 依据：ADR 010（生态基础）、ADR 011（Xigu 接入与 GridSpace，P3/P4 定义与「不因 Seed 发布自动启动」约束）、任务书 §三 E3–E5、Xigu「Ecology Seed v1 数据契约 v1.1」（`Xigu-Ecology-Data @ 0343844`，外部仓库 `Documentation/Ecology_Seed_v1_数据契约.md`）、Environment Seed P0 冻结契约（`config/worlds/brookvale-town-001/world.yaml` `environment_seed` 节）。
 > 上游环境基线 = P0 已冻结的 Environment Seed v2（manifest v3）；本文是**生态/群落数据线**（物种、出现记录、性状、功能组、种间关系、初始状态）的接入设计，服务 E3–E5（ADR 011 P3/P4）。
 

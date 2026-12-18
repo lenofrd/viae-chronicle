@@ -1,6 +1,10 @@
 # Kernel（内核视角设计）
 
-> **能力状态**（E1 审计 2026-11-22）：内核本体**已实现**（阶段二重构后）；本树下三个子树状态不一，见各自头注。逐项依据见[设计树对齐审计](../../audits/ecology-foundation/design-tree-alignment.md)。
+> [单镇首版](../../00-overview.md) · 当前入口见 `src/vale/world/assembly.py`。按配置装配自然模块，正式运行一天一个 tick，年长 360 天。批量事件写入和只读观察分离。
+
+---
+
+> **阶段记录**（E1 审计 2026-11-22）：内核本体**已实现**（阶段二重构后）；本树下三个子树状态不一，见各自头注。逐项依据见[设计树对齐审计](../../audits/ecology-foundation/design-tree-alignment.md)。
 
 ## 定位与归位说明
 

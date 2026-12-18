@@ -1,6 +1,10 @@
 # E3 短设计：ecology 独立运行档案与植被动态（Environment 侧）
 
-> **能力状态**：**已实现（2026-12-07），待验收**——§9 七项已裁决、按 §10 落点清单实现完成，落地与偏差见 §11；验收口径见 §8（`.check/accept_e3_ecology_profile.py`，seed 20261118、720 tick）。
+> [单镇首版](../../00-overview.md) · 正式运行已启用 vegetation 和 wildlife_population，并完成无人十年、春旱与恢复对照。模型内的收支验证不等于现实生态标定。
+
+---
+
+> **阶段记录**：**已实现（2026-12-07），待验收**——§9 七项已裁决、按 §10 落点清单实现完成，落地与偏差见 §11；验收口径见 §8（`.check/accept_e3_ecology_profile.py`，seed 20261118、720 tick）。
 > 依据：ADR 010 §2.3（生态双域所有权、资源池过渡）、§2.4（人文排除）、§2.5（生态完整性与记账边界）；ADR 011 §2.3（Cell≠SpatialNode）、§2.4（多分辨率原生语义、规则 4「不得把 WorldCover 类别直接当生物量」）、§2.7（地点身份）、§3 P3（Environment 动态模型）；任务书 §三 E3 及 2026-11-25 修订注记（P3 衔接三项须一并裁决）；[wildlife/01](../wildlife/01-xigu-ecology-seed-integration.md)（EX-0 消费映射与证据等级铁律）；[06-vegetation/](06-vegetation/00-overview.md)（既有植被规划，本档将其落为 E3 实现口径）；[kernel/lod/00-overview](../kernel/lod/00-overview.md)（E2 域适配 deferred 归 E3/E4）。
 > 编号说明：本文件与 [01-xigu-environment-seed-integration.md](01-xigu-environment-seed-integration.md) 同属**阶段计划文档**，编号独立于子系统目录（02-climate…08-hazards）；子系统设计落在 06-vegetation/ 树，本档裁决后其状态标注随之回写。
 

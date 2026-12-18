@@ -411,3 +411,49 @@ def test_cli_schema_mismatch_readable_without_debug(tmp_path):
     assert r.returncode != 0
     assert "错误：" in r.stderr
     assert "Traceback" not in r.stderr
+
+
+def test_cli_limits_decoding_before_loading_rows(tmp_path, monkeypatch, capsys):
+    from vale import cli
+
+    path = tmp_path / "stream.db"
+    log = EventLog(str(path))
+    try:
+        with log.batch():
+            for i in range(2000):
+                log.append(i // 10 + 1, "sample", {"agent_name": "乙" if i == 5 else "甲"})
+    finally:
+        log.close()
+    calls = []
+    decode = ReadonlyEventStore._row_to_event
+
+    def tracked(store, row):
+        calls.append(row["id"])
+        assert len(calls) < 20
+        return decode(store, row)
+
+    monkeypatch.setattr(ReadonlyEventStore, "_row_to_event", tracked)
+    monkeypatch.setattr(ReadonlyEventStore, "all", lambda _: pytest.fail("full table"))
+    monkeypatch.setattr(sys, "argv", ["vale", "events", "--db", str(path), "list", "--limit", "1"])
+    cli.main()
+    assert "#1 " in capsys.readouterr().out
+    assert calls == [1, 1]  # name map, then rendering
+    store = ReadonlyEventStore(str(path))
+    try:
+        assert list(store.iter_events(EventFilter(limit=0))) == []
+        assert [e["id"] for e in store.iter_events(EventFilter(agent="乙", limit=1))] == [6]
+        f = EventFilter(event_types=["sample"], tick_from=5, tick_to=6, reverse=True, limit=2)
+        assert [e["id"] for e in store.iter_events(f)] == [60, 59]
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("fmt", ["md", "csv", "jsonl"])
+def test_streaming_export_matches_text_api(fmt):
+    import io
+
+    events = [dict(id=1, tick=1, event_type="sample", payload={})]
+    target = io.StringIO()
+    total, degraded = EXPORT_FORMATS[fmt](events, filter_desc="sample", stream=target)
+    assert total == 1 and degraded == 1
+    assert target.getvalue() == EXPORT_FORMATS[fmt](events, filter_desc="sample")

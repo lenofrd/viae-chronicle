@@ -13,15 +13,9 @@ from typing import Any, Optional
 from .render import render_event
 
 
-def _render_all(events: list[dict], names: Optional[dict[str, str]]):
-    rows = []
-    degraded = 0
+def _render(events, names):
     for evt in events:
-        r = render_event(evt, names)
-        if r.degraded:
-            degraded += 1
-        rows.append((evt, r))
-    return rows, degraded
+        yield evt, render_event(evt, names)
 
 
 def _meta(filter_desc: str, total: int, degraded: int) -> str:
@@ -29,46 +23,54 @@ def _meta(filter_desc: str, total: int, degraded: int) -> str:
             if filter_desc else f"\n<!-- meta: total={total} degraded={degraded} -->\n")
 
 
-def export_markdown(events: list[dict], names: Optional[dict[str, str]] = None,
-                    date_of=None, filter_desc: str = "") -> str:
-    rows, degraded = _render_all(events, names)
-    buf = io.StringIO()
+def export_markdown(events, names: Optional[dict[str, str]] = None,
+                    date_of=None, filter_desc: str = "", *, stream=None) -> str | tuple[int, int]:
+    buf = io.StringIO() if stream is None else stream
+    total = degraded = 0
+    # Markdown includes totals in its header. Repeat the query without storing rendered rows.
+    for _, result in _render(events, names):
+        total += 1
+        degraded += int(result.degraded)
     buf.write("# 事件流导出\n\n")
-    buf.write(f"- 总条数：{len(rows)}\n")
+    buf.write(f"- 总条数：{total}\n")
     buf.write(f"- 降级条数：{degraded}\n")
     if filter_desc:
         buf.write(f"- 筛选：{filter_desc}\n")
     buf.write("\n| id | tick | 日期 | 类型 | 摘要 | 降级 |\n")
     buf.write("|---|---|---|---|---|---|\n")
-    for evt, r in rows:
+    for evt, r in _render(events, names):
         date = date_of(evt["tick"]) if date_of else ""
         buf.write(f"| {evt.get('id')} | {evt.get('tick')} | {date} | "
                   f"{evt.get('event_type')} | {r.text} | {'是' if r.degraded else ''} |\n")
-    buf.write(_meta(filter_desc, len(rows), degraded))
-    return buf.getvalue()
+    buf.write(_meta(filter_desc, total, degraded))
+    return buf.getvalue() if stream is None else (total, degraded)
 
 
-def export_csv(events: list[dict], names: Optional[dict[str, str]] = None,
-               date_of=None, filter_desc: str = "") -> str:
-    rows, degraded = _render_all(events, names)
-    buf = io.StringIO()
+def export_csv(events, names: Optional[dict[str, str]] = None,
+               date_of=None, filter_desc: str = "", *, stream=None) -> str | tuple[int, int]:
+    buf = io.StringIO() if stream is None else stream
+    total = degraded = 0
     w = csv.writer(buf)
     w.writerow(["id", "tick", "date", "event_type", "summary", "degraded"])
-    for evt, r in rows:
+    for evt, r in _render(events, names):
+        total += 1
+        degraded += int(r.degraded)
         date = date_of(evt["tick"]) if date_of else ""
         w.writerow([evt.get("id"), evt.get("tick"), date,
                     evt.get("event_type"), r.text, "1" if r.degraded else "0"])
     # 元信息作为注释行（CSV 无标准注释，放末尾两行）
-    w.writerow(["# meta", f"total={len(rows)}", f"degraded={degraded}",
+    w.writerow(["# meta", f"total={total}", f"degraded={degraded}",
                 f"filter={filter_desc}", "", ""])
-    return buf.getvalue()
+    return buf.getvalue() if stream is None else (total, degraded)
 
 
-def export_jsonl(events: list[dict], names: Optional[dict[str, str]] = None,
-                 date_of=None, filter_desc: str = "") -> str:
-    rows, degraded = _render_all(events, names)
-    buf = io.StringIO()
-    for evt, r in rows:
+def export_jsonl(events, names: Optional[dict[str, str]] = None,
+                 date_of=None, filter_desc: str = "", *, stream=None) -> str | tuple[int, int]:
+    buf = io.StringIO() if stream is None else stream
+    total = degraded = 0
+    for evt, r in _render(events, names):
+        total += 1
+        degraded += int(r.degraded)
         date = date_of(evt["tick"]) if date_of else None
         obj = {
             "id": evt.get("id"),
@@ -81,9 +83,9 @@ def export_jsonl(events: list[dict], names: Optional[dict[str, str]] = None,
             "payload": evt.get("payload"),
         }
         buf.write(json.dumps(obj, ensure_ascii=False) + "\n")
-    buf.write(json.dumps({"_meta": {"total": len(rows), "degraded": degraded,
+    buf.write(json.dumps({"_meta": {"total": total, "degraded": degraded,
                                     "filter": filter_desc}}, ensure_ascii=False) + "\n")
-    return buf.getvalue()
+    return buf.getvalue() if stream is None else (total, degraded)
 
 
 EXPORT_FORMATS = {"md": export_markdown, "csv": export_csv, "jsonl": export_jsonl}

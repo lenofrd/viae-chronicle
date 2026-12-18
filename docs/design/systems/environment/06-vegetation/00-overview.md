@@ -1,6 +1,10 @@
-﻿# 植被与采集子系统总览
+# 植被与采集子系统总览
 
-> **能力状态**（E3 落地 2026-12-07）：**部分实现**——植被类资源池再生（`EcologyModule`）+ **植被斑块动态**（`VegetationModule`：生物量生长/枯落/呼吸/退化恢复/演替/扩散，事件前缀 `vegetation_*`，落地口径见 [02-ecology-profile-and-vegetation.md](../02-ecology-profile-and-vegetation.md) §3/§6/§10）；采集压力接口留 E4/人文，分解与河段留 E5/E4。下文 §3–§5 的变量表与事件清单为**规划口径**，与已落地字段/事件的差异以 02 文档为准。逐项依据见[设计树对齐审计](../../../audits/ecology-foundation/design-tree-alignment.md)。
+> [单镇首版](../../../00-overview.md) · 已观测阔叶林退为灌丛和旱后生物量滞后恢复。正式事件 #6381011 可按号复核。未证明全谷林地变化由居民造成。
+
+---
+
+> **阶段记录**（E3 落地 2026-12-07）：**部分实现**——植被类资源池再生（`EcologyModule`）+ **植被斑块动态**（`VegetationModule`：生物量生长/枯落/呼吸/退化恢复/演替/扩散，事件前缀 `vegetation_*`，落地口径见 [02-ecology-profile-and-vegetation.md](../02-ecology-profile-and-vegetation.md) §3/§6/§10）；采集压力接口留 E4/人文，分解与河段留 E5/E4。下文 §3–§5 的变量表与事件清单为**规划口径**，与已落地字段/事件的差异以 02 文档为准。逐项依据见[设计树对齐审计](../../../audits/ecology-foundation/design-tree-alignment.md)。
 >
 > **E3 落地注记**：状态单元为**聚合斑块**（`EnvironmentState.vegetation_patches`，非资源点、非每像元实体）；字段 `patch_id/community_type/biomass/cover/degradation_state/litter/area_px/neighbors`；事件 `vegetation_patch_initialized / grown / litter_fallen / degraded / recovered / succession / colonized`。初始结构来自 Seed WorldCover（方案 A），数值来自 `natural-params.yaml` 的 `vegetation` 白名单；此后独立演化，采集/分解不计入本轮。
 

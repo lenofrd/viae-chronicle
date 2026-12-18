@@ -1,16 +1,49 @@
-# Vale Chronicle — Design Summary
+# 溪谷镇 · 实现与设计索引
 
-## 一、总体定位
+[首版范围](../../decision/01-world-plan.md) · [实测结果](../../delivery/验收.md) · [运行方法](../../scripts/RESEARCH.md) · [研究进度](../../decision/02-progress.md)
 
-你要做的不是游戏，而是一个**常驻运行的纯文字小镇模拟器**。
+## 现有能力
 
-小镇里有一批人，按规则自主生活、互动、拉扯、成长。系统持续记录每个人的完整一生。你从外部程序随时读取任何人的经历，也能临时附身某个人替 ta 做选择，松手后 ta 继续自主生活。
+溪谷镇按天推进，一年 360 天。第一版的输出是自然史、人物与家庭档案、社会关系和可重放的事件库。模拟按给定天数结束，人口归零之后仍能运行。没有交付常驻服务、接管居民的写接口或百年性能保证。
 
-核心产品是两样：**个体人生档案** + **读写接口**。
+| 从哪里查 | 当前实现与边界 |
+|---|---|
+| [世界装配](../../src/vale/world/assembly.py) | 正式版注册 climate、ecology、wildlife、vegetation、wildlife_population、agents、tenancy_economy、xigu_events。无人装配取前五项。轻量入口和缺配置的运行需要另查模块清单。 |
+| [内核](systems/kernel/00-overview.md) | 时钟、模块调度和 SQLite 日志。查询按事件号排序，跨进程续跑还需世界状态、随机数、累积量和对应事件前缀。 |
+| [环境](systems/environment/00-overview.md) | 地形参与道路生成，气候、水文、土壤与植被共同演化。干旱对照在无人山谷中独立完成。 |
+| [动物](systems/wildlife/00-overview.md) | 捕捞和狩猎使用可再生存量。鸟类按种群模拟，不能将捕获份数直接换算成鸟的死亡数量。 |
+| [社会](systems/society/00-overview.md) | 个体分配日内时间，家庭共用库存。婚姻、分家、土地权利、借贷、冲突和继承留有事件。身份按世界与编号区分。 |
+| [观察层](systems/observability/01-event-viewer-cli.md) | 正式档案可以按人、户、日、年和事件号查阅。观察工具只读，干预实验另开分支。 |
 
-不是画面、不是玩家界面、不是剧情脚本。是“世界自己跑，人生可追溯，外部可读写”。
+## 维护与判断证据
 
----
+[跨域契约](../../src/vale/contracts/)负责查询和路由。领域模块结算自身库存。生成镇的采集目标与产出须相符，进食先算各项扣减再更新饥饿。历史回归用[跨版本比较](../../scripts/regression.py)核对消息顺序、每日记录、资源审计及共有快照。对照实验改变了机制时，记录首个分歧和后果，不能要求两份历史一致。
+
+各子目录中的 E1、E3、E4、任务编号、ADR 和审计日期保留原阶段语境。设计细节包含尚未实现的设想。涉及当前功能时，优先查对应版本的代码、实际模块、运行记录和[自动化验证](../../tests/test_evidence_contracts.py)。
+
+## 目录与沿革
+
+### 文档地图
+
+设计文档位于 `docs/design/`：
+
+- **systems/kernel/（内核视角）**：跨域横切设计——`spatial-skeleton/`（空间单元、距离时间、可达性）、`dynamics/`（变化率、滞后累积、可逆性、空间传播，按 environment / society 分侧）、`state-and-records/`（快照、事件流、查询接口，按 environment / society 分侧）。对应代码 `src/vale/core/`。
+- **systems/environment/（环境域）**：`00-overview.md` + `02-climate/`、`03-hydrology/`、`04-terrain/`、`05-soil-and-fields/`、`06-vegetation/`、`08-hazards/`（环境机制视角）。对应代码 `src/vale/domains/environment/`。
+- **systems/wildlife/（野生动物域）**：`00-overview.md`、`game.md`、`fish-and-birds.md`、`dangerous-animals.md`。对应代码 `src/vale/domains/wildlife/`。
+- **systems/society/（人文域）**：三棵子树 + 顶层文件——`agents/`（个体：生理、认知、决策、行动、生命历程、人口婚姻）、`human-environment/`（结构：社会空间、制度、关系、信息、教育、阶层、冲突、仪式、家畜）、`interaction/`（会话：谈判、节奏、后果，整树规划）、`buildings-and-living-environment.md`、`labor-productivity-and-fatigue.md`、`tenancy-economy-and-public-services.md`。对应代码 `src/vale/domains/society/`。
+- **contracts/（跨域契约）**：暂无独立文档树；契约现状以 ADR 009 §4 与代码 `src/vale/contracts/`（queries / resources / impacts）为准。
+- **scenarios/（场景层）**：`00-overview.md`、`hazard-injection.md`、`wildlife-incidents.md`——世界特定事件的注入机制（区别于环境机制）。对应代码 `src/vale/world/scenarios/`。
+- **systems/observability/（观察层，独立）**：事件查看器与字段字典，对应 `src/vale/observability/`；按裁决保留独立，不并入 kernel。
+- **locations/**：地点内容（`brookvale-town/` 剧本、`xigu-town-worldgen.md` 迁移索引）。
+- **decisions/**：架构决策记录（ADR）；**audits/**：架构审计报告。
+
+### 横切层约定（已归位）
+
+旧「每子系统一套 09-dynamics / 10-state-and-records」的平行建树已按 ADR 010 §2.6 归并：横切设计统一在 `systems/kernel/dynamics/` 与 `systems/kernel/state-and-records/`（按 environment / society 分侧），状态与记录的**实现真相**集中在内核（事件流、快照、回放）与契约（跨域查询）。各域 `00-overview.md` 的「横切机制引用」段指向 kernel 对应位置。
+
+
+<details>
+<summary>早期设计蓝图（以下均为设想，含尚未交付的功能与旧版范围）</summary>
 
 ## 二、世界的基本形态
 
@@ -203,24 +236,4 @@
 
 ---
 
-## 十四、文档地图与横切层约定
-
-> **归位说明（E1，2026-11-22，裁决 5/B2）**：设计树已从旧「4 子系统」（natural-environment / human-environment / agents / interaction）归位为与代码架构一致的「内核 + 三域 + 场景」结构（ADR 009、ADR 010 §2.6）。旧编号（01–12）沿用为历史序号，不代表当前排序。各子树能力状态（已实现/部分/规划/矛盾）统一标注在每份 `00-overview.md` 头注，总依据见[设计树对齐审计](audits/ecology-foundation/design-tree-alignment.md)。
-
-### 文档地图
-
-设计文档位于 `docs/design/`：
-
-- **systems/kernel/（内核视角）**：跨域横切设计——`spatial-skeleton/`（空间单元、距离时间、可达性）、`dynamics/`（变化率、滞后累积、可逆性、空间传播，按 environment / society 分侧）、`state-and-records/`（快照、事件流、查询接口，按 environment / society 分侧）。对应代码 `src/vale/core/`。
-- **systems/environment/（环境域）**：`00-overview.md` + `02-climate/`、`03-hydrology/`、`04-terrain/`、`05-soil-and-fields/`、`06-vegetation/`、`08-hazards/`（环境机制视角）。对应代码 `src/vale/domains/environment/`。
-- **systems/wildlife/（野生动物域）**：`00-overview.md`、`game.md`、`fish-and-birds.md`、`dangerous-animals.md`。对应代码 `src/vale/domains/wildlife/`。
-- **systems/society/（人文域）**：三棵子树 + 顶层文件——`agents/`（个体：生理、认知、决策、行动、生命历程、人口婚姻）、`human-environment/`（结构：社会空间、制度、关系、信息、教育、阶层、冲突、仪式、家畜）、`interaction/`（会话：谈判、节奏、后果，整树规划）、`buildings-and-living-environment.md`、`labor-productivity-and-fatigue.md`、`tenancy-economy-and-public-services.md`。对应代码 `src/vale/domains/society/`。
-- **contracts/（跨域契约）**：暂无独立文档树；契约现状以 ADR 009 §4 与代码 `src/vale/contracts/`（queries / resources / impacts）为准。
-- **scenarios/（场景层）**：`00-overview.md`、`hazard-injection.md`、`wildlife-incidents.md`——世界特定事件的注入机制（区别于环境机制）。对应代码 `src/vale/world/scenarios/`。
-- **systems/observability/（观察层，独立）**：事件查看器与字段字典，对应 `src/vale/observability/`；按裁决保留独立，不并入 kernel。
-- **locations/**：地点内容（`brookvale-town/` 剧本、`xigu-town-worldgen.md` 迁移索引）。
-- **decisions/**：架构决策记录（ADR）；**audits/**：架构审计报告。
-
-### 横切层约定（已归位）
-
-旧「每子系统一套 09-dynamics / 10-state-and-records」的平行建树已按 ADR 010 §2.6 归并：横切设计统一在 `systems/kernel/dynamics/` 与 `systems/kernel/state-and-records/`（按 environment / society 分侧），状态与记录的**实现真相**集中在内核（事件流、快照、回放）与契约（跨域查询）。各域 `00-overview.md` 的「横切机制引用」段指向 kernel 对应位置。
+</details>

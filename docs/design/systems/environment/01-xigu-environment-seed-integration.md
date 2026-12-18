@@ -1,5 +1,9 @@
 # Xigu Environment Seed 接入计划
 
+> [单镇首版](../../00-overview.md) · 环境数据已接入。正式世界还依赖独立生态包。缓存根由 `VALE_SEED_CACHE` 指定，用 `python -m scripts.check_seed --seed all` 同时核对两个包。下文的 P0–P2 是当时的实施计划。
+
+---
+
 > **状态：规划；当前建议只推进 P0–P2。** 本文是 ADR 011 的实施分解，不代表相关代码或导入验收已完成。
 
 ## 1. 数据源基线

@@ -1,6 +1,10 @@
 # E4 短设计：动物种群与行为（Wildlife 侧）
 
-> **能力状态**：**待裁决**——E4 开工前短设计，提出模型口径、跨域摄食契约、数值键清单与待裁选项；获批后按 §10 落码。E4 不在既有任一 profile 生效，仅 ecology profile 新增种群模块；full / base_town / viz 的鱼/猎物池与全部基线保持原样（任务书 E4 第 5 项）。
+> [单镇首版](../../00-overview.md) · 正式六十年运行已产生繁殖、成熟、死亡、迁移、扩散、摄食和捕食事件。未启用种群模块的轻量模拟不能提供同等证据。
+
+---
+
+> **阶段记录**：**待裁决**——E4 开工前短设计，提出模型口径、跨域摄食契约、数值键清单与待裁选项；获批后按 §10 落码。E4 不在既有任一 profile 生效，仅 ecology profile 新增种群模块；full / base_town / viz 的鱼/猎物池与全部基线保持原样（任务书 E4 第 5 项）。
 > 依据：[ADR 010](../../decisions/010-ecology-foundation-and-simulation-lod.md) §2.3（生态双域所有权、跨域关系契约化）、§2.5（生态完整性、能量与物质记账边界）、§3.3/§4；[ADR 011](../../decisions/011-xigu-geospatial-seed-and-grid-space.md) §2.3（Cell≠SpatialNode）、§2.4（多分辨率原生语义）；[EX-0 短文档](01-xigu-ecology-seed-integration.md)（证据等级铁律、EX-2 随 E4、D 级假设逐项拍板、否决改造现有池）；[E3 短文档](../environment/02-ecology-profile-and-vegetation.md)（斑块状态、事件/回放/守恒模式与跨域摄食预留）；[LOD 规范](../kernel/lod/00-overview.md)（域适配边界）；[wildlife/00-overview](00-overview.md)、[fish-and-birds](fish-and-birds.md)、[game](game.md)、[dangerous-animals](dangerous-animals.md)（既有规划口径）；任务书 `.ai/TASKS/Ecology-task01-2026-11-22.md` §三 E4。
 
 ## 1. 范围

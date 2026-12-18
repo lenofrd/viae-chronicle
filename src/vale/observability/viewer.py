@@ -10,6 +10,7 @@ import os
 import re
 import sqlite3
 from pathlib import Path
+from .query import EventFilter, _matches_agent
 from typing import Any, Optional
 
 from vale.core.calendar import (
@@ -51,9 +52,49 @@ class ReadonlyEventStore:
             evt["_raw_payload"] = raw
         return evt
 
+    def iter_events(self, filters: EventFilter):
+        """Apply indexed predicates first. Participant matching must precede the count limit."""
+        conditions, params = [], []
+        for op, value in ((">=", filters.tick_from), ("<=", filters.tick_to)):
+            if value is not None:
+                conditions.append("tick " + op + " ?")
+                params.append(value)
+        if filters.event_types:
+            conditions.append("event_type IN (" + ",".join("?" for _ in filters.event_types) + ")")
+            params.extend(filters.event_types)
+        sql = "SELECT * FROM events"
+        if conditions:
+            sql += " WHERE " + " AND ".join(conditions)
+        sql += " ORDER BY id " + ("DESC" if filters.reverse else "ASC")
+        limit = filters.limit
+        if limit == 0:
+            return
+        if not filters.agent and limit is not None and limit > 0:
+            sql += " LIMIT ?"
+            params.append(limit)
+        count = 0
+        for row in self.conn.execute(sql, params):
+            event = self._row_to_event(row)
+            if filters.agent and not _matches_agent(event, filters.agent, filters.match_participants):
+                continue
+            yield event
+            count += 1
+            if count == limit:
+                return
+
+    def _small_result(self, sql, params=()):
+        # Compatibility path for the desktop UI, which retains every decoded event.
+        events = []
+        size = 0
+        for row in self.conn.execute(sql, params):
+            size += len(row["payload"] or "")
+            if len(events) >= 100_000 or size > 32 * 1024 * 1024:
+                raise ValueError("事件过多，已停止整库加载。请用 events list --limit 或按日查询。")
+            events.append(self._row_to_event(row))
+        return events
+
     def all(self) -> list[dict[str, Any]]:
-        rows = self.conn.execute("SELECT * FROM events ORDER BY id").fetchall()
-        return [self._row_to_event(r) for r in rows]
+        return self._small_result("SELECT * FROM events ORDER BY id")
 
     def get(self, event_id: int) -> Optional[dict[str, Any]]:
         row = self.conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
@@ -61,10 +102,7 @@ class ReadonlyEventStore:
 
     def after(self, event_id: int) -> list[dict[str, Any]]:
         """读取 id 严格大于 event_id 的事件（增量跟随用），按 id 升序。"""
-        rows = self.conn.execute(
-            "SELECT * FROM events WHERE id > ? ORDER BY id", (event_id,)
-        ).fetchall()
-        return [self._row_to_event(r) for r in rows]
+        return self._small_result("SELECT * FROM events WHERE id > ? ORDER BY id", (event_id,))
 
     def close(self) -> None:
         self.conn.close()

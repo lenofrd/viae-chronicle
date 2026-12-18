@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing, contextmanager
 import os
 import sys
 
@@ -28,7 +29,7 @@ from vale.core.scheduler import run_tick  # noqa: E402
 from vale.core.world import World  # noqa: E402
 from vale.world.assembly import DEFAULT_SEED, base_town_modules, build_world  # noqa: E402
 from vale.observability.export import EXPORT_FORMATS  # noqa: E402
-from vale.observability.query import EventFilter, apply_filter  # noqa: E402
+from vale.observability.query import EventFilter  # noqa: E402
 from vale.observability.render import payload_preview, render_event  # noqa: E402
 from vale.observability.viewer import (  # noqa: E402
     ReadonlyEventStore,
@@ -147,27 +148,22 @@ def _narrate(ev: dict, names: dict[str, str]) -> str:
 
 def cmd_run(args: argparse.Namespace) -> None:
     world = _bootstrap(run_db=True, seed=args.seed)
+    with closing(world.event_log):
+        _run_days(world, args)
+
+
+def _run_days(world, args):
     names = _node_names(world.config.spatial)
     start_tick = world.current_tick  # run_tick 内部会自增，记录起点以便把 tick 映射回“第几天”
-
-    climate_by_day: dict[int, dict] = {}
-    for day in range(1, args.days + 1):
-        run_tick(world)
-        climate_by_day[day] = (
-            world.state.environment.climate.model_dump() if world.state.environment.climate else {}
-        )
-
-    # 事件溯源：先按 tick 分组，再映射到第几天（day = tick - start_tick + 1）
-    events_by_tick: dict[int, list[dict]] = {}
-    for ev in world.event_log.all():
-        events_by_tick.setdefault(ev["tick"], []).append(ev)
 
     print(f"世界 溪谷镇（{WORLD_ID}）启动，连跑 {args.days} 天，seed={args.seed}。")
     print(f"事件库落盘：{DB_PATH}")
     print("-" * 80)
     for day in range(1, args.days + 1):
         step_tick = start_tick + day - 1
-        snap = climate_by_day.get(day) or {}
+        run_tick(world)
+        climate = world.state.environment.climate
+        snap = climate.model_dump() if climate else {}
         w = snap.get("current_weather", "other")
         temp = snap.get("temperature_c", 0.0)
         y = snap.get("year", 1)
@@ -175,13 +171,12 @@ def cmd_run(args: argparse.Namespace) -> None:
         d = snap.get("day", 1)
         st = snap.get("solar_term", "")
         print(f"[第{y}年 {mo}月{d}日 {st}] 溪谷镇{WEATHER_DESC.get(w, w)}，气温 {temp:.0f} 度。")
-        for ev in events_by_tick.get(step_tick, []):
-            if ev["event_type"] == "agent_action_taken":
-                print("  " + _narrate(ev["payload"], names))
+        for ev in world.event_log.by_type_at_tick("agent_action_taken", step_tick):
+            print("  " + _narrate(ev["payload"], names))
     print("-" * 80)
     counts: dict[str, int] = {}
-    for ev in world.event_log.all():
-        counts[ev["event_type"]] = counts.get(ev["event_type"], 0) + 1
+    for kind, in world.event_log.conn.execute("SELECT event_type FROM events ORDER BY id"):
+        counts[kind] = counts.get(kind, 0) + 1
     print("共写入事件：", counts)
 
 
@@ -203,11 +198,11 @@ def cmd_agent(args: argparse.Namespace) -> None:
     if not os.path.exists(DB_PATH):
         print("  （暂无运行记录，请先执行：cli.py run N）")
         return
-    el = EventLog(DB_PATH)
-    actions = [e for e in el.all() if e["event_type"] == "agent_action_taken" and e["payload"]["agent_name"] == target]
+    recent = EventFilter(agent=target, event_types=["agent_action_taken"], reverse=True, limit=5)
+    with closing(ReadonlyEventStore(DB_PATH)) as store:
+        actions = list(reversed(list(store.iter_events(recent))))
     if not actions:
         print("  （该人物暂无行动记录）")
-        el.close()
         return
     last = actions[-1]["payload"]
     print(f"  最近状态：存粮 {last['grain_after']:.0f} 石，欠债 {last['debt_after']:.0f} 石，"
@@ -217,7 +212,6 @@ def cmd_agent(args: argparse.Namespace) -> None:
     for e in actions[-5:]:
         p = e["payload"]
         print(f"    {_date_str(e['tick'], cfg)} → {p['action']}（目标：{names.get(p['target_node'], p['target_node'])}，天气：{WEATHER_DESC.get(p['weather'], p['weather'])}）")
-    el.close()
 
 
 # ----------------------------------------------------------------------
@@ -278,25 +272,35 @@ def _filter_desc(args) -> str:
     return ", ".join(parts)
 
 
-def _print_events(events: list, cfg, names) -> int:
+def _print_events(events, cfg, names) -> int:
     # 任务17 裁决 4.2：并入人名映射（id→姓名），地名映射优先保既有键
     names = {**_agent_names(events), **(names or {})}
-    degraded = 0
+    degraded = count = 0
     for evt in events:
+        count += 1
         r = render_event(evt, names)
         if r.degraded:
             degraded += 1
         tag = " [降级]" if r.degraded else ""
         print(f"  #{evt['id']:<6} [{date_str(evt['tick'], cfg)}] "
               f"{evt['event_type']:<20} {r.text}{tag}")
-    print(f"共 {len(events)} 条，其中降级 {degraded} 条。")
+    print(f"共 {count} 条，其中降级 {degraded} 条。")
     return degraded
 
 
+@contextmanager
 def _query(args, cfg):
+    filters = _build_filter(args, cfg)
     store = ReadonlyEventStore(args.db)
+
+    class Selection:
+        def __iter__(self):
+            return store.iter_events(filters)
+
     try:
-        return apply_filter(store.all(), _build_filter(args, cfg))
+        # Name resolution and rendering see the same read-only snapshot.
+        store.conn.execute("BEGIN")
+        yield Selection()
     finally:
         store.close()
 
@@ -304,18 +308,18 @@ def _query(args, cfg):
 def cmd_events_list(args) -> None:
     cfg = load_config(WORLD_ID)
     names = _node_names(cfg.spatial)
-    events = _query(args, cfg)
     print(f"事件库：{args.db}  |  筛选：{_filter_desc(args) or '无'}")
-    _print_events(events, cfg, names)
+    with _query(args, cfg) as events:
+        _print_events(events, cfg, names)
 
 
 def cmd_events_timeline(args) -> None:
     cfg = load_config(WORLD_ID)
     names = _node_names(cfg.spatial)
     args.agent = args.name  # 位置参数覆盖 --agent
-    events = _query(args, cfg)
     print(f"人物时间线：{args.name}  |  事件库：{args.db}")
-    _print_events(events, cfg, names)
+    with _query(args, cfg) as events:
+        _print_events(events, cfg, names)
 
 
 def cmd_events_day(args) -> None:
@@ -324,9 +328,9 @@ def cmd_events_day(args) -> None:
     tick_lo, tick_hi = day_tick_range(cfg, args.date)
     args.from_ = str(tick_lo)
     args.to = str(tick_hi)
-    events = _query(args, cfg)
     print(f"{date_str(tick_lo, cfg)} 的事件  |  事件库：{args.db}")
-    _print_events(events, cfg, names)
+    with _query(args, cfg) as events:
+        _print_events(events, cfg, names)
 
 
 def cmd_events_show(args) -> None:
@@ -356,19 +360,17 @@ def cmd_events_export(args) -> None:
     fmt = args.format.lower()
     if fmt not in EXPORT_FORMATS:
         raise SystemExit(f"不支持的导出格式：{fmt}（可选：md / csv / jsonl）")
-    events = _query(args, cfg)
     if not args.output:
         raise SystemExit("导出需要 -o/--output 指定输出文件")
-    text = EXPORT_FORMATS[fmt](
-        events, names=names,
-        date_of=lambda t: date_str(t, cfg),
-        filter_desc=_filter_desc(args),
-    )
+    if os.path.exists(args.output) and os.path.samefile(args.db, args.output):
+        raise ValueError("导出文件不能覆盖事件库")
     os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
-    with open(args.output, "w", encoding="utf-8") as f:
-        f.write(text)
-    degraded = sum(1 for e in events if render_event(e, names).degraded)
-    print(f"已导出 {len(events)} 条（降级 {degraded} 条）→ {args.output}")
+    with _query(args, cfg) as events, open(args.output, "w", encoding="utf-8", newline="") as f:
+        total, degraded = EXPORT_FORMATS[fmt](
+            events, names=names, date_of=lambda t: date_str(t, cfg),
+            filter_desc=_filter_desc(args), stream=f,
+        )
+    print(f"已导出 {total} 条（降级 {degraded} 条）→ {args.output}")
 
 
 def main() -> None:

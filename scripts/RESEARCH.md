@@ -1,10 +1,29 @@
 # 溪谷镇研究入口
 
-准备好下述环境后，从仓库根运行 `python -m scripts.research`。默认在 `.check/research/` 下自动新建独立目录，路径写入 stderr，stdout 只输出 JSON 摘要。指定 `--output` 可自行命名。report.json 落盘表示运行完成，缺少它的目录可能是中断现场。
+准备好下述环境后，从仓库根运行 `python -m scripts.research`。默认在 `.check/research/` 下自动新建独立目录，路径写入 stderr，stdout 只输出 JSON 摘要。指定 `--output` 可自行命名。这里的 `report.json` 属于 research 诊断结果。联合模拟即使审计失败也可能留有同名文件，须检查退出码与完成凭证。
 
 用 `python -m scripts.research --list` 列出默认目录下有基线的实验。用 `python -m scripts.research --read 新目录 --against 旧目录` 离线验证重构，比较种子、场景、天数、事件摘要、恢复检查、统计、诊断与资源审计，忽略耗时。差异返回非零。两个目录需包含相同种类的实验。
 
 使用 Python 3.11+。完整世界需要 Xigu Environment Seed v2（manifest v3）和 Ecology Seed v1 两套数据。将 VALE_SEED_CACHE 指向同时包含 environment_seed_v2 和 ecology_seed_v1 的父目录。文件清单和 SHA-256 见 config/worlds/brookvale-town-001/world.yaml。研究命令 research 使用内存 SQLite，joint_audit 则以磁盘 SQLite 保留完整事件。两者都需要新的输出目录。
+
+## 先选运行入口
+
+| 目标 | 入口与差异 |
+|---|---|
+| 重现首版正式历史 | 按[冻结版步骤](../delivery/复现.md)解压源码和输入包。使用 `--valley` 查档。Git 克隆不含大文件。 |
+| 验证当前引擎 | `scripts.joint_audit` 将配置传给 `full_modules`，正式世界有植被和动物种群。看 `report.json` 的 `modules` 确认实际装配。 |
+| 快速诊断死亡和策略 | `scripts.research` 经 `research_trace` 调用 `food_experiment.simulate`。该路径调用 `full_modules(seed)`，省略依赖配置的植被和动物种群。不可用它验证完整自然史。 |
+| 无人世界 | 在脚本中调用 `scripts.joint_audit.run(Path(...), seed, days, uninhabited=True)`，从 `pathlib` 导入 `Path`。此参数仅在 Python API 提供。 |
+| 本地可视化 | `viz_modules` 只装配气候、生态和居民。查看正式历史请读取已封存的表格与索引。 |
+
+在仓库根安装开发依赖。PowerShell 示例假定已设置 `VALE_SEED_CACHE`。若有完整交付包，也可先把 `delivery/inputs.zip` 解压到一个空目录，并将环境变量指向解压根目录。
+
+```powershell
+python -m pip install -e ".[dev]"
+python -m scripts.check_seed --seed all
+```
+
+不带 `--seed all` 时只检查环境数据。此处的 seed 是外部数据包种类，模拟命令的 seed 才是随机种子。
 
 ## 第二版联合模拟
 
@@ -13,23 +32,23 @@
 ```powershell
 $env:PYTHONPATH="src"
 $env:PYTHONUTF8="1"
-python -m scripts.joint_audit .check/town-example --seed 20261121 --days 720 --snapshots --memory-days 14
+python -m scripts.joint_audit .check/town-example --seed 20261121 --days 720 --drive-spread 0.1 --snapshots --memory-days 14
 python -m scripts.history_index .check/town-example .check/town-example-index
 python -m scripts.branch_history .check/town-example .check/town-branch 360 720
 ```
 
---memory-days 仅校验并记录当前捕鱼经验参数。误用不同值会报错。snapshot_errors、errors、nature.errors、human.issues、pools.errors 中任何一项非空都应保留现场并排查。分支工具仅适用于含 runtime 文件的完整世界。
+`--drive-spread 0.1` 设置个人生产偏好，省略时沿用配置。`--memory-days` 仅校验并记录当前捕鱼经验参数。误用不同值会报错。snapshot_errors、errors、nature.errors、human.issues、pools.errors 中任何一项非空都应保留现场并排查。分支工具仅适用于含 runtime 文件的完整世界。
+
+## 轻量诊断与策略实验
 
 ```powershell
-python -m pip install -e ".[dev]"
-python -m scripts.check_seed
 python -m scripts.research --seed 20261118 --output .check/run-a
 python -m scripts.research --scenario plan --seed 20261121 --output .check/run-b
 python -m scripts.research --read .check/run-b
 python -m pytest -q tests/test_research.py
 ```
 
-`--scenario` 默认 `standard`，跑正式规则两个模拟年。默认先诊断，再对符合条件的候选人运行隔离对照。
+`--scenario` 默认 `standard`，用诊断入口运行两个模拟年。默认先诊断，再对符合条件的候选人运行隔离对照。
 
 - 快速筛查用 `--baseline-only`，只跑一次，保留证据。摘要中的 `unexplained_in_clusters` 按日期和原始死因标签统计集中死亡中缺少完整受寒与恢复受阻证据的人数。它是待查线索，不直接判定规则有误。
 - 需要专项明细时用 `python -m scripts.research --scenario plan --details`。只打印该策略的原始统计，不写证据或做对照。原六个实验模块只提供策略与模拟函数，命令统一使用本入口。
@@ -71,9 +90,9 @@ plan 额外启用现有协作、预付、冬末签约与用水规划组合。每
 3. 用新世界、同种子和相同策略，仅给命中的人临时传入配置副本，将不可达门槛按体力上限折算。核对首个干预前的恢复输入。比较首次恢复、死亡日期和全村统计。群组干预可能改变他人行为。死亡延后、窗口结束未死亡、全村净变化分别计量。
 4. 这是预设机制的自动检验。无法从未知机制中自由生成解释。未见死亡只覆盖观察窗口。跨版本、跨机器不能只凭种子认定同一世界。
 
-## 干净副本复现基准
+## 历史基准 · 仅适用于旧版本
 
-基于 1005461 的模拟规则，Python 3.14.2，720 日。上述命令生成的两组压缩证据均已离线复算，报告的 summary、clusters、outcomes 和 runs 一致。源码与配置指纹为 `6166ca8732b66f537b91f87b29e0d83b0225f9ef3d9b3e0a216331d94ba1cda7`，按文件字节计算，换行方式也会影响指纹。
+基于 1005461 的模拟规则，Python 3.14.2，720 日。当时生成的两组压缩证据均已离线复算，报告的 summary、clusters、outcomes 和 runs 一致。源码与配置指纹为 `6166ca8732b66f537b91f87b29e0d83b0225f9ef3d9b3e0a216331d94ba1cda7`，按文件字节计算，换行方式也会影响指纹。
 
 |场景与种子|第 687 天死亡人数变化|候选中恢复且期末未见死亡|全村期末存活变化|
 |---|---:|---:|---:|
@@ -93,6 +112,10 @@ plan 额外启用现有协作、预付、冬末签约与用水规划组合。每
 ## 本机历史资料
 
 2026-12-15 清理前的六份 1214 实验库和两份临时检出目录已完整打包到 `.check/archive/research-20261215.zip`。路径相对 `.check/`。查阅本机旧报告引用的数据库时，按需解压到独立目录，将查询路径指向副本。归档不随 Git 分发。
+
+## 大型事件库的读取
+
+优先用 `python delivery/read.py --valley --event 6704263` 定位单条记录。冻结的旧 CLI 在过滤前读取全表，不能靠 `--limit` 限制其内存。当前版本使用只读游标。查大库先指定事件号或日期，人物筛选可能扫描多行。整库导出仍需要足够的磁盘空间。不要在正在写入的长程库上开启长读事务。
 
 ## 第二版正式存档
 

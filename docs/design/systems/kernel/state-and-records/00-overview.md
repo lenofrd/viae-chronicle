@@ -1,6 +1,10 @@
 # State and Records（状态与记录）
 
-> **能力状态**（E1 审计 2026-11-22）：**与原描述矛盾，已修正口径**——状态/快照/事件流/查询的实现集中在内核（`core/{event_log, snapshots, snapshot_store, replay, state}`）与 `contracts/queries.py`、`observability/`，并非各子系统独立落地。本树保留的是环境侧与社会侧的**设计视角**。依据见[设计树对齐审计 §3](../../../audits/ecology-foundation/design-tree-alignment.md)。
+> [单镇首版](../../../00-overview.md) · 世界快照 day、运行时 runtime 和截至同日的事件前缀共同构成恢复点。新记录额外校验输入、引擎、报告和账本。仅有数据库可查过去，不能保证未来随机序列一致。
+
+---
+
+> **阶段记录**（E1 审计 2026-11-22）：**与原描述矛盾，已修正口径**——状态/快照/事件流/查询的实现集中在内核（`core/{event_log, snapshots, snapshot_store, replay, state}`）与 `contracts/queries.py`、`observability/`，并非各子系统独立落地。本树保留的是环境侧与社会侧的**设计视角**。依据见[设计树对齐审计 §3](../../../audits/ecology-foundation/design-tree-alignment.md)。
 
 ## 定位
 
